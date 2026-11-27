@@ -1,0 +1,36 @@
+:root {
+  /* Core Palette */
+  --color-white: #FFFFFF;
+  --color-sage: #A6B46E;
+  --color-sage-soft: rgba(166, 180, 110, 0.18);
+  --color-sage-border: rgba(166, 180, 110, 0.55);
+  --color-terracotta: #80321E;
+  --color-terracotta-soft: rgba(128, 50, 30, 0.08);
+  --color-terracotta-border: rgba(128, 50, 30, 0.24);
+  --color-ice: #E1F5FA;
+  --color-ice-deep: #CBEBF3;
+
+  /* Semantic Surfaces & Text */
+  --bg-canvas: var(--color-white);
+  --bg-tint: var(--color-ice);
+  --bg-card: var(--color-white);
+  --text-primary: var(--color-terracotta);
+  --text-muted: rgba(128, 50, 30, 0.72);
+  --text-subtle: rgba(128, 50, 30, 0.52);
+  --border-light: rgba(128, 50, 30, 0.14);
+
+  /* Generous Spacing Scale */
+  --space-xs: 6px;
+  --space-sm: 12px;
+  --space-md: 18px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+
+  /* Radii & iPhone 12 Pro Safe Areas */
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+  --safe-top: env(safe-area-inset-top, 16px);
+  --safe-bottom: env(safe-area-inset-bottom, 20px);
+}

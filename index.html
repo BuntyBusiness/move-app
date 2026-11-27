@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Move" />
+  <title>Move</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles/theme.css" />
+  <link rel="stylesheet" href="styles/layout.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand-lockup">
+        <span class="brand-dot"></span>
+        <span class="brand-title">Move</span>
+      </div>
+      <div class="header-actions">
+        <button id="sync-status-btn" class="pill-btn" type="button" aria-label="Sync status">
+          <span id="sync-dot" class="status-dot"></span>
+          <span id="sync-label">Setup</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Screen Container -->
+    <main id="screen-container" class="screen-container" aria-live="polite">
+      <div class="empty-state-card">
+        <p class="eyebrow">Welcome to Move</p>
+        <h1>Loading your plan…</h1>
+        <p class="muted">Connecting to your private GitHub data store.</p>
+      </div>
+    </main>
+
+    <!-- Slide-up Bottom Sheet (for Log / Move / Skip / Token Setup) -->
+    <div id="sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
+    <section id="bottom-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div id="sheet-content"></div>
+    </section>
+
+    <!-- Fixed Bottom Tab Bar (iPhone 12 Pro thumb zone) -->
+    <nav class="bottom-nav" aria-label="Primary navigation">
+      <button class="nav-tab active" data-tab="today" type="button">
+        <span class="nav-icon">●</span>
+        <span class="nav-text">Today</span>
+      </button>
+      <button class="nav-tab" data-tab="week" type="button">
+        <span class="nav-icon">▤</span>
+        <span class="nav-text">Week</span>
+      </button>
+      <button class="nav-tab" data-tab="plan" type="button">
+        <span class="nav-icon">◈</span>
+        <span class="nav-text">Plan</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Scripts (loaded in dependency order) -->
+  <script src="js/github-sync.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/garmin-parser.js"></script>
+  <script src="js/views-today.js"></script>
+  <script src="js/views-week.js"></script>
+  <script src="js/views-plan.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
