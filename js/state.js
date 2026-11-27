@@ -1,0 +1,248 @@
+const MoveState = (() => {
+  const CACHE_KEY = 'move_cache_v1';
+  const PLAN_PATH = 'plans/palm-drive-hm-2026.json';
+  const GARMIN_PATH = 'garmin/activities.json';
+
+  let state = loadCache() || {
+    plan: null,
+    garminActivities: [],
+    logsByWeek: {},     // e.g. { "2026-W47": { isoWeek, entries: [...] } }
+    selectedDate: getTodayStr(),
+    selectedWeek: null,
+    activeTab: 'today',
+    lastSyncedAt: null
+  };
+
+  function getTodayStr() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function getIsoWeekKey(dateStr) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    const dayNum = dt.getUTCDay() || 7;
+    dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((dt - yearStart) / 86400000) + 1) / 7);
+    return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  }
+
+  function loadCache() {
+    try {
+      return JSON.parse(localStorage.getItem(CACHE_KEY));
+    } catch {
+      return null;
+    }
+  }
+
+  function saveCache() {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore storage quota issues; GitHub remains source of truth
+    }
+  }
+
+  function getState() {
+    return state;
+  }
+
+  function estimateDistanceKm(workout, paces) {
+    if (!workout) return 0;
+    if (workout.type === 'RACE') return workout.targetDistanceKm || 21.1;
+    if (!workout.minutes) return workout.targetDistanceKm || 0;
+    const p = paces || (state.plan && state.plan.paces) || { easyMinPerKm: 6.0, steadyMinPerKm: 5.75 };
+    const t = (workout.type || '').toLowerCase();
+    const pace = t.includes('steady') || t.includes('hard') ? p.steadyMinPerKm : p.easyMinPerKm;
+    return Number((workout.minutes / pace).toFixed(2));
+  }
+
+  function formatPaceFromMinutes(mins) {
+    if (!mins || Number.isNaN(Number(mins))) return '—';
+    const wholeMin = Math.floor(mins);
+    const sec = Math.round((mins - wholeMin) * 60);
+    return `${String(wholeMin).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}/km`;
+  }
+
+  function getAllLogEntries() {
+    const entries = [];
+    Object.values(state.logsByWeek || {}).forEach(weekObj => {
+      if (weekObj && Array.isArray(weekObj.entries)) {
+        entries.push(...weekObj.entries);
+      }
+    });
+    return entries;
+  }
+
+  /**
+   * Resolves a planned workout with any manual log (done/moved/skipped)
+   * and any Garmin activity (Garmin always overrides manual actuals).
+   */
+  function resolveWorkout(workout) {
+    const entries = getAllLogEntries();
+    const log = entries.find(e => e.workoutId === workout.id) || null;
+    const effectiveDate = (log && log.status === 'moved' && log.movedToDate)
+      ? log.movedToDate
+      : workout.date;
+
+    const garminMatch = (state.garminActivities || []).find(g => g.date === effectiveDate) || null;
+    const estimatedKm = estimateDistanceKm(workout);
+
+    let status = 'planned';
+    let source = 'planned';
+    let actualDistanceKm = null;
+    let actualDuration = null;
+    let actualPace = null;
+
+    if (log && log.status === 'skipped') {
+      status = 'skipped';
+      source = 'manual';
+    } else if (log && log.status === 'done') {
+      status = 'done';
+      source = 'manual';
+      actualDistanceKm = log.distanceKm ?? estimatedKm;
+      actualDuration = log.duration || (workout.minutes ? `${workout.minutes}:00` : null);
+      actualPace = log.pace || null;
+    }
+
+    // Garmin always overrides manual completion/actuals when present on the effective date
+    if (garminMatch) {
+      status = 'done';
+      source = 'garmin';
+      actualDistanceKm = garminMatch.distanceKm;
+      actualDuration = garminMatch.duration;
+      actualPace = garminMatch.avgPace ? `${garminMatch.avgPace}/km` : null;
+    }
+
+    return {
+      ...workout,
+      effectiveDate,
+      log,
+      garmin: garminMatch,
+      estimatedKm,
+      status,
+      source,
+      actualDistanceKm,
+      actualDuration,
+      actualPace
+    };
+  }
+
+  function getCurrentWeekNumber() {
+    if (!state.plan || !state.plan.workouts.length) return 1;
+    const today = getTodayStr();
+    const match = state.plan.workouts.find(w => w.date >= today);
+    if (match) return match.week;
+    return state.plan.totalWeeks || 10;
+  }
+
+  async function syncFromGitHub() {
+    const creds = GitHubSync.getCreds();
+    if (!creds || !creds.token) return false;
+
+    const [planRes, garminRes] = await Promise.all([
+      GitHubSync.readJson(PLAN_PATH),
+      GitHubSync.readJson(GARMIN_PATH)
+    ]);
+
+    if (planRes.data) {
+      state.plan = planRes.data;
+    }
+    if (garminRes.data && Array.isArray(garminRes.data.activities)) {
+      state.garminActivities = garminRes.data.activities;
+    }
+
+    // Load weekly log files referenced by workouts
+    const weekKeys = new Set();
+    (state.plan?.workouts || []).forEach(w => {
+      weekKeys.add(getIsoWeekKey(w.date));
+    });
+    weekKeys.add(getIsoWeekKey(getTodayStr()));
+
+    await Promise.all(Array.from(weekKeys).map(async (wkKey) => {
+      try {
+        const res = await GitHubSync.readJson(`logs/${wkKey}.json`);
+        if (res.data) {
+          state.logsByWeek[wkKey] = res.data;
+        }
+      } catch {
+        // Keep cached week log if offline or missing
+      }
+    }));
+
+    if (!state.selectedWeek) {
+      state.selectedWeek = getCurrentWeekNumber();
+    }
+    state.lastSyncedAt = new Date().toISOString();
+    saveCache();
+    return true;
+  }
+
+  /**
+   * Saves a single manual log entry (done, moved, skipped) by ID
+   * to its ISO week JSON file using conflict-safe retry.
+   */
+  async function saveWorkoutLog(workout, patch) {
+    const weekKey = getIsoWeekKey(workout.date);
+    const logPath = `logs/${weekKey}.json`;
+    const entryId = patch.id || `log_${workout.id}`;
+
+    const newEntry = {
+      id: entryId,
+      workoutId: workout.id,
+      updatedAt: new Date().toISOString(),
+      ...patch
+    };
+
+    // Optimistic local update first so UI responds immediately
+    const currentWeek = state.logsByWeek[weekKey] || { isoWeek: weekKey, entries: [] };
+    const idx = currentWeek.entries.findIndex(e => e.id === entryId || e.workoutId === workout.id);
+    if (idx >= 0) {
+      currentWeek.entries[idx] = { ...currentWeek.entries[idx], ...newEntry };
+    } else {
+      currentWeek.entries.push(newEntry);
+    }
+    state.logsByWeek[weekKey] = currentWeek;
+    saveCache();
+
+    // Persist to private GitHub repo with fresh read + retry
+    if (GitHubSync.getCreds()?.token) {
+      const updatedWeek = await GitHubSync.patchWithRetry(
+        logPath,
+        (fresh) => {
+          const base = fresh && Array.isArray(fresh.entries)
+            ? fresh
+            : { isoWeek: weekKey, entries: [] };
+          const found = base.entries.findIndex(e => e.id === entryId || e.workoutId === workout.id);
+          if (found >= 0) {
+            base.entries[found] = { ...base.entries[found], ...newEntry };
+          } else {
+            base.entries.push(newEntry);
+          }
+          return base;
+        },
+        `Log ${workout.id} (${newEntry.status})`
+      );
+      state.logsByWeek[weekKey] = updatedWeek;
+      state.lastSyncedAt = new Date().toISOString();
+      saveCache();
+    }
+  }
+
+  return {
+    getState,
+    getTodayStr,
+    getIsoWeekKey,
+    saveCache,
+    estimateDistanceKm,
+    formatPaceFromMinutes,
+    resolveWorkout,
+    getCurrentWeekNumber,
+    syncFromGitHub,
+    saveWorkoutLog
+  };
+})();
