@@ -57,28 +57,10 @@ const ViewsPlan = (() => {
   }
 
   function render() {
-    const st = MoveState.getState();
-    const plan = st.plan;
-    if (!plan || !Array.isArray(plan.workouts)) {
-      return `
-        <div class="card-ice">
-          <p class="eyebrow">Plan Overview</p>
-          <h1>No plan loaded</h1>
-          <p class="muted">Tap <strong>Setup</strong> in the top right to connect your private repo.</p>
-        </div>
-      `;
-    }
-
-    const resolvedAll = plan.workouts.map(MoveState.resolveWorkout);
+  const resolvedAll = plan.workouts.map(MoveState.resolveWorkout);
     const totalWeeks = plan.totalWeeks || 10;
-
-    let completedWeeks = 0;
-    for (let w = 1; w <= totalWeeks; w++) {
-      const wkItems = resolvedAll.filter(item => item.week === w);
-      if (wkItems.length > 0 && wkItems.every(item => item.status === 'done' || item.status === 'skipped')) {
-        completedWeeks++;
-      }
-    }
+    const currentWeek = MoveState.getCurrentWeekNumber();
+    const completedWeeks = Math.max(0, currentWeek - 1);
     const weeksLeft = Math.max(0, totalWeeks - completedWeeks);
 
     const allWorkouts = resolvedAll;
@@ -99,8 +81,10 @@ const ViewsPlan = (() => {
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
         <div class="card">
-          <p class="eyebrow">Weeks</p>
+          <p class="eyebrow">Weeks (In W${currentWeek})</p>
           <h2>${completedWeeks} / ${totalWeeks}</h2>
+          <p class="muted">${weeksLeft} left to go</p>
+        </div>
           <p class="muted">${weeksLeft} left to go</p>
         </div>
         <div class="card">

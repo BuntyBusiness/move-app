@@ -50,9 +50,32 @@ const ViewsToday = (() => {
     });
   }
 
+  function formatMinutesToHms(mins) {
+    if (!mins || !Number.isFinite(Number(mins))) return '';
+    const totalSec = Math.round(Number(mins) * 60);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function normalizeHms(raw) {
+    const clean = (raw || '').trim();
+    if (!clean) return null;
+    const parts = clean.split(':').map(p => p.trim());
+    if (parts.length === 3) {
+      return `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}:${parts[2].padStart(2, '0')}`;
+    }
+    if (parts.length === 2) {
+      return `00:${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}`;
+    }
+    const mins = parseFloat(clean);
+    return Number.isFinite(mins) ? formatMinutesToHms(mins) : clean;
+  }
+
   function openLogSheet(workout) {
     const defaultDist = workout.actualDistanceKm ?? workout.estimatedKm ?? '';
-    const defaultMin = workout.minutes ?? '';
+    const defaultTime = workout.actualDuration || formatMinutesToHms(workout.minutes);
     openSheet(`
       <p class="eyebrow">Manual Check-In</p>
       <h2>Log ${workout.type} Run</h2>
@@ -64,8 +87,8 @@ const ViewsToday = (() => {
         <input id="log-dist" class="field-input" type="number" step="0.01" inputmode="decimal" value="${defaultDist}" />
       </div>
       <div class="field-group">
-        <label class="field-label" for="log-mins">Time (minutes)</label>
-        <input id="log-mins" class="field-input" type="number" step="0.1" inputmode="decimal" value="${defaultMin}" />
+        <label class="field-label" for="log-time">Time (HH:MM:SS)</label>
+        <input id="log-time" class="field-input" type="text" inputmode="numeric" value="${defaultTime}" placeholder="00:35:00" />
       </div>
       <div class="field-group">
         <label class="field-label" for="log-pace">Avg Pace (optional, e.g. 05:55)</label>
@@ -80,13 +103,13 @@ const ViewsToday = (() => {
     document.getElementById('cancel-log-btn').addEventListener('click', closeSheet);
     document.getElementById('confirm-log-btn').addEventListener('click', async () => {
       const dist = parseFloat(document.getElementById('log-dist').value);
-      const mins = parseFloat(document.getElementById('log-mins').value);
+      const timeFormatted = normalizeHms(document.getElementById('log-time').value);
       const paceRaw = document.getElementById('log-pace').value.trim();
 
       await MoveState.saveWorkoutLog(workout, {
         status: 'done',
         distanceKm: Number.isFinite(dist) ? dist : workout.estimatedKm,
-        duration: Number.isFinite(mins) ? `${Math.round(mins)}:00` : null,
+        duration: timeFormatted,
         pace: paceRaw ? `${paceRaw}/km` : null
       });
       closeSheet();
