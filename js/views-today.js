@@ -285,6 +285,7 @@ const ViewsToday = (() => {
   return {
     render,
     bindEvents,
+    openSheet,
     openTokenSheet,
     openLogSheet,
     openMoveSheet,
