@@ -30,7 +30,75 @@ const MoveState = (() => {
     const weekNo = Math.ceil((((dt - yearStart) / 86400000) + 1) / 7);
     return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
   }
+function daysUntil(dateStr) {
+    if (!dateStr) return null;
+    const todayParts = getTodayStr().split('-').map(Number);
+    const targetParts = dateStr.split('-').map(Number);
+    const todayUtc = Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]);
+    const targetUtc = Date.UTC(targetParts[0], targetParts[1] - 1, targetParts[2]);
+    return Math.round((targetUtc - todayUtc) / 86400000);
+  }
 
+  function getUpcomingEventPlans() {
+    const st = getState();
+    const list = [];
+
+    if (st.plan) {
+      list.push(st.plan);
+    }
+
+    const extra = Array.isArray(st.extraPlans) ? st.extraPlans : [];
+    const hasMalta = extra.some(p => p.id === 'malta-hm-2027') || st.plan?.id === 'malta-hm-2027';
+    const hasLago = extra.some(p => p.id === 'lago-maggiore-2027') || st.plan?.id === 'lago-maggiore-2027';
+
+    if (!hasMalta) {
+      list.push({
+        id: 'malta-hm-2027',
+        name: 'LifeStar Malta Half Marathon',
+        kind: 'race',
+        raceDate: '2027-02-28',
+        raceDistanceKm: 21.097,
+        totalWeeks: null,
+        workouts: [],
+        eventMeta: {
+          registrationStatus: 'registered',
+          entryId: '2282635',
+          raceNumber: null,
+          location: 'Mdina to Sliema, Malta',
+          url: 'https://maltamarathon.com/malta-marathon/',
+          notes: 'Official organised half marathon. Confirm race bib number closer to event date.'
+        }
+      });
+    }
+
+    if (!hasLago) {
+      list.push({
+        id: 'lago-maggiore-2027',
+        name: 'Lago Maggiore Marathon',
+        kind: 'race',
+        raceDate: '2027-11-07',
+        raceDistanceKm: 42.195,
+        totalWeeks: null,
+        workouts: [],
+        eventMeta: {
+          registrationStatus: 'not_registered',
+          entryId: null,
+          raceNumber: null,
+          location: 'Arona to Verbania-Pallanza, Lake Maggiore, Italy',
+          url: 'https://lagomaggioremarathon.it/en/maratona/',
+          notes: 'Planned autumn marathon in Italy; registration not completed yet.'
+        }
+      });
+    }
+
+    extra.forEach(p => {
+      if (p && p.id !== st.plan?.id) {
+        list.push(p);
+      }
+    });
+
+    return list.sort((a, b) => (a.raceDate || '9999-12-31').localeCompare(b.raceDate || '9999-12-31'));
+  }
   function loadCache() {
     try {
       return JSON.parse(localStorage.getItem(CACHE_KEY));
@@ -237,6 +305,8 @@ const MoveState = (() => {
     getState,
     getTodayStr,
     getIsoWeekKey,
+    daysUntil,
+    getUpcomingEventPlans,
     saveCache,
     estimateDistanceKm,
     formatPaceFromMinutes,
