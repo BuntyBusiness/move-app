@@ -67,6 +67,260 @@ const ViewsPlan = (() => {
     }
   }
 
+  function openAddPlanSheet() {
+    const defaultEasy = MoveState.getState().plan?.paces?.easyMinPerKm ?? 6.0;
+    const defaultSteady = MoveState.getState().plan?.paces?.steadyMinPerKm ?? 5.75;
+
+    ViewsToday.openSheet(`
+      <p class="eyebrow">New Event or Training Block</p>
+      <h2>Add Plan or Race</h2>
+      <p class="muted" style="margin-bottom:14px;">
+        Add an official race or an in-between training block. Saves to <code>plans/extra-plans.json</code>.
+      </p>
+
+      <div class="field-group">
+        <label class="field-label" for="new-plan-type">Type</label>
+        <select id="new-plan-type" class="field-input">
+          <option value="race">Official Race Event</option>
+          <option value="block">In-Between Training Plan</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="new-plan-name">Name</label>
+        <input id="new-plan-name" class="field-input" type="text" placeholder="e.g. Base Block or Zurich Half" />
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="field-group">
+          <label class="field-label" for="new-plan-date">Target / Race Date</label>
+          <input id="new-plan-date" class="field-input" type="date" value="2027-02-28" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="new-plan-dist">Distance (km, optional)</label>
+          <input id="new-plan-dist" class="field-input" type="number" step="0.001" inputmode="decimal" placeholder="21.1" />
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="field-group">
+          <label class="field-label" for="new-plan-status">Registration</label>
+          <select id="new-plan-status" class="field-input">
+            <option value="not_registered">Not signed up yet</option>
+            <option value="registered">Registered</option>
+            <option value="training_block">Training block</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="new-plan-weeks">Weeks (for plan block)</label>
+          <input id="new-plan-weeks" class="field-input" type="number" min="1" max="24" inputmode="numeric" placeholder="e.g. 6" />
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="field-group">
+          <label class="field-label" for="new-plan-entry">Entry ID (optional)</label>
+          <input id="new-plan-entry" class="field-input" type="text" placeholder="e.g. 2282635" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="new-plan-bib">Race Number (optional)</label>
+          <input id="new-plan-bib" class="field-input" type="text" placeholder="e.g. 1042" />
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="new-plan-loc">Location / Course Notes</label>
+        <input id="new-plan-loc" class="field-input" type="text" placeholder="Start/finish or location" />
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="field-group">
+          <label class="field-label" for="new-plan-easy">Easy Pace (min/km)</label>
+          <input id="new-plan-easy" class="field-input" type="number" step="0.05" inputmode="decimal" value="${defaultEasy}" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="new-plan-steady">Steady Pace (min/km)</label>
+          <input id="new-plan-steady" class="field-input" type="number" step="0.05" inputmode="decimal" value="${defaultSteady}" />
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="new-plan-notes">Notes</label>
+        <input id="new-plan-notes" class="field-input" type="text" placeholder="Goal time, taper notes, or link" />
+      </div>
+
+      <div class="btn-stack">
+        <button id="create-plan-submit-btn" class="btn btn-sage" type="button">Save Plan / Event</button>
+        <button id="close-add-plan-btn" class="btn btn-ghost" type="button">Cancel</button>
+      </div>
+    `);
+
+    document.getElementById('close-add-plan-btn').addEventListener('click', ViewsToday.closeSheet);
+    document.getElementById('create-plan-submit-btn').addEventListener('click', async () => {
+      const name = document.getElementById('new-plan-name').value.trim();
+      if (!name) return;
+
+      const kind = document.getElementById('new-plan-type').value;
+      const raceDate = document.getElementById('new-plan-date').value || null;
+      const distRaw = parseFloat(document.getElementById('new-plan-dist').value);
+      const regStatus = document.getElementById('new-plan-status').value;
+      const weeksCount = parseInt(document.getElementById('new-plan-weeks').value, 10) || null;
+      const entryId = document.getElementById('new-plan-entry').value.trim() || null;
+      const raceNumber = document.getElementById('new-plan-bib').value.trim() || null;
+      const location = document.getElementById('new-plan-loc').value.trim();
+      const notes = document.getElementById('new-plan-notes').value.trim();
+      const easyMin = parseFloat(document.getElementById('new-plan-easy').value) || 6.0;
+      const steadyMin = parseFloat(document.getElementById('new-plan-steady').value) || 5.75;
+
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plan';
+      const id = `${slug}-${Date.now().toString().slice(-4)}`;
+      const paces = { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin };
+
+      const newPlan = {
+        id,
+        name,
+        kind,
+        raceDate,
+        raceDistanceKm: Number.isFinite(distRaw) ? distRaw : null,
+        totalWeeks: weeksCount,
+        paces,
+        workouts: weeksCount ? MoveState.buildGeneratedWorkouts(id, raceDate, weeksCount, paces) : [],
+        eventMeta: {
+          registrationStatus: regStatus,
+          entryId,
+          raceNumber,
+          location,
+          notes
+        }
+      };
+
+      await MoveState.saveExtraPlan(newPlan);
+      ViewsToday.closeSheet();
+      if (window.MoveApp) window.MoveApp.renderCurrentTab();
+    });
+  }
+
+  function openEditEventSheet(item) {
+    const meta = item.eventMeta || {};
+    const easyVal = item.paces?.easyMinPerKm ?? MoveState.getState().plan?.paces?.easyMinPerKm ?? 6.0;
+    const steadyVal = item.paces?.steadyMinPerKm ?? MoveState.getState().plan?.paces?.steadyMinPerKm ?? 5.75;
+
+    ViewsToday.openSheet(`
+      <p class="eyebrow">Update Event & Plan Details</p>
+      <h2>Edit ${item.name}</h2>
+      <p class="muted" style="margin-bottom:14px;">
+        Add your race number once assigned, update registration status, or refine notes and paces.
+      </p>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="field-group">
+          <label class="field-label" for="edit-reg-status">Registration Status</label>
+          <select id="edit-reg-status" class="field-input">
+            <option value="not_registered" ${meta.registrationStatus === 'not_registered' ? 'selected' : ''}>Not signed up yet</option>
+            <option value="registered" ${meta.registrationStatus === 'registered' ? 'selected' : ''}>Registered</option>
+            <option value="training_block" ${meta.registrationStatus === 'training_block' ? 'selected' : ''}>Training block</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="edit-race-date">Event / Target Date</label>
+          <input id="edit-race-date" class="field-input" type="date" value="${item.raceDate || ''}" />
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="field-group">
+          <label class="field-label" for="edit-entry-id">Entry ID</label>
+          <input id="edit-entry-id" class="field-input" type="text" value="${meta.entryId || ''}" placeholder="e.g. 2282635" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="edit-race-number">Race / Bib Number</label>
+          <input id="edit-race-number" class="field-input" type="text" value="${meta.raceNumber || ''}" placeholder="Assigned closer to race" />
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="field-group">
+          <label class="field-label" for="edit-easy-pace">Easy Pace (min/km)</label>
+          <input id="edit-easy-pace" class="field-input" type="number" step="0.05" inputmode="decimal" value="${easyVal}" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="edit-steady-pace">Steady Pace (min/km)</label>
+          <input id="edit-steady-pace" class="field-input" type="number" step="0.05" inputmode="decimal" value="${steadyVal}" />
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="edit-notes">Notes</label>
+        <input id="edit-notes" class="field-input" type="text" value="${meta.notes || ''}" placeholder="Plan or race notes" />
+      </div>
+
+      <div class="btn-stack">
+        <button id="save-edit-event-btn" class="btn btn-primary" type="button">Save Changes</button>
+        <button id="cancel-edit-event-btn" class="btn btn-ghost" type="button">Cancel</button>
+      </div>
+    `);
+
+    document.getElementById('cancel-edit-event-btn').addEventListener('click', ViewsToday.closeSheet);
+    document.getElementById('save-edit-event-btn').addEventListener('click', async () => {
+      const regStatus = document.getElementById('edit-reg-status').value;
+      const raceDate = document.getElementById('edit-race-date').value || item.raceDate;
+      const entryId = document.getElementById('edit-entry-id').value.trim() || null;
+      const raceNumber = document.getElementById('edit-race-number').value.trim() || null;
+      const easyMin = parseFloat(document.getElementById('edit-easy-pace').value) || easyVal;
+      const steadyMin = parseFloat(document.getElementById('edit-steady-pace').value) || steadyVal;
+      const notes = document.getElementById('edit-notes').value.trim();
+
+      const st = MoveState.getState();
+      if (item.id === st.plan?.id) {
+        st.plan.raceDate = raceDate;
+        st.plan.paces = { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin };
+        st.plan.eventMeta = { ...meta, registrationStatus: regStatus, entryId, raceNumber, notes };
+        st.plan.workouts = (st.plan.workouts || []).map(w => ({
+          ...w,
+          targetDistanceKm: MoveState.estimateDistanceKm(w, st.plan.paces)
+        }));
+        MoveState.saveCache();
+
+        if (GitHubSync.getCreds()?.token) {
+          const updated = await GitHubSync.patchWithRetry(
+            'plans/palm-drive-hm-2026.json',
+            (fresh) => {
+              const base = fresh || st.plan;
+              base.raceDate = raceDate;
+              base.paces = { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin };
+              base.eventMeta = { ...(base.eventMeta || {}), registrationStatus: regStatus, entryId, raceNumber, notes };
+              base.workouts = (base.workouts || []).map(w => ({
+                ...w,
+                targetDistanceKm: MoveState.estimateDistanceKm(w, base.paces)
+              }));
+              return base;
+            },
+            `Update event details for ${item.id}`
+          );
+          st.plan = updated;
+          st.lastSyncedAt = new Date().toISOString();
+          MoveState.saveCache();
+        }
+      } else {
+        await MoveState.saveExtraPlan({
+          ...item,
+          raceDate,
+          paces: { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin },
+          eventMeta: {
+            ...meta,
+            registrationStatus: regStatus,
+            entryId,
+            raceNumber,
+            notes
+          }
+        });
+      }
+
+      ViewsToday.closeSheet();
+      if (window.MoveApp) window.MoveApp.renderCurrentTab();
+    });
+  }
+
   function exportFullBackup() {
     const st = MoveState.getState();
     const payload = {
@@ -102,7 +356,7 @@ const ViewsPlan = (() => {
     const meta = item.eventMeta || {};
     const hasStructuredPlan = Array.isArray(item.workouts) && item.workouts.length > 0 && item.totalWeeks;
 
-    let progressSummary = 'Event milestone saved';
+    let progressSummary = item.kind === 'block' ? 'In-between training block' : 'Event milestone saved';
     if (hasStructuredPlan) {
       const totalWeeks = item.totalWeeks;
       const currentWeek = MoveState.getCurrentWeekNumber();
@@ -135,9 +389,12 @@ const ViewsPlan = (() => {
           ${item.raceDistanceKm ? `${item.raceDistanceKm} km` : ''}${item.raceDistanceKm && progressSummary ? ' · ' : ''}${progressSummary}
         </p>
 
-        <div class="btn-stack" style="margin-top:12px;">
+        <div class="btn-row" style="margin-top:12px;">
           <button type="button" class="btn btn-secondary plan-toggle-btn" data-pid="${item.id}" style="min-height:42px;font-size:14px;">
-            ${isOpen ? 'Hide Details' : 'View Details & Paces'}
+            ${isOpen ? 'Hide Details' : 'Details'}
+          </button>
+          <button type="button" class="btn btn-secondary plan-edit-btn" data-pid="${item.id}" style="min-height:42px;font-size:14px;">
+            Edit Details
           </button>
         </div>
 
@@ -154,7 +411,7 @@ const ViewsPlan = (() => {
               </p>
             ` : `
               <p class="muted" style="margin:0 0 6px;font-size:13px;">
-                Plan paces not set yet—you can attach a training block closer to race window.
+                Plan paces not set yet—tap Edit Details anytime to add paces or race updates.
               </p>
             `}
             ${meta.notes ? `<p class="muted" style="margin:6px 0 0;font-size:13px;">${meta.notes}</p>` : ''}
@@ -216,7 +473,12 @@ const ViewsPlan = (() => {
 
     return `
       <div>
-        <p class="eyebrow" style="margin-bottom:8px;">Upcoming Races & Plans (${allPlans.length})</p>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+          <p class="eyebrow" style="margin:0;">Upcoming Races & Plans (${allPlans.length})</p>
+          <button id="open-add-plan-btn" class="btn btn-primary" type="button" style="width:auto;min-height:38px;padding:6px 14px;font-size:13px;">
+            + Add Plan / Event
+          </button>
+        </div>
         <div style="display:flex;flex-direction:column;gap:12px;">
           ${planCardsHtml}
         </div>
@@ -294,12 +556,26 @@ const ViewsPlan = (() => {
   }
 
   function bindEvents() {
+    const allPlans = MoveState.getUpcomingEventPlans();
+
+    const addPlanBtn = document.getElementById('open-add-plan-btn');
+    if (addPlanBtn) {
+      addPlanBtn.addEventListener('click', openAddPlanSheet);
+    }
+
     document.querySelectorAll('.plan-toggle-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const pid = btn.dataset.pid;
         if (expandedPlanIds.has(pid)) expandedPlanIds.delete(pid);
         else expandedPlanIds.add(pid);
         if (window.MoveApp) window.MoveApp.renderCurrentTab();
+      });
+    });
+
+    document.querySelectorAll('.plan-edit-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const item = allPlans.find(p => p.id === btn.dataset.pid);
+        if (item) openEditEventSheet(item);
       });
     });
 

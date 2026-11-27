@@ -1,10 +1,12 @@
 const MoveState = (() => {
   const CACHE_KEY = 'move_cache_v1';
   const PLAN_PATH = 'plans/palm-drive-hm-2026.json';
+  const EXTRA_PLANS_PATH = 'plans/extra-plans.json';
   const GARMIN_PATH = 'garmin/activities.json';
 
   let state = loadCache() || {
     plan: null,
+    extraPlans: [],
     garminActivities: [],
     logsByWeek: {},     // e.g. { "2026-W47": { isoWeek, entries: [...] } }
     selectedDate: getTodayStr(),
@@ -12,6 +14,10 @@ const MoveState = (() => {
     activeTab: 'today',
     lastSyncedAt: null
   };
+
+  if (!Array.isArray(state.extraPlans)) {
+    state.extraPlans = [];
+  }
 
   function getTodayStr() {
     const now = new Date();
@@ -30,7 +36,8 @@ const MoveState = (() => {
     const weekNo = Math.ceil((((dt - yearStart) / 86400000) + 1) / 7);
     return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
   }
-function daysUntil(dateStr) {
+
+  function daysUntil(dateStr) {
     if (!dateStr) return null;
     const todayParts = getTodayStr().split('-').map(Number);
     const targetParts = dateStr.split('-').map(Number);
@@ -99,6 +106,85 @@ function daysUntil(dateStr) {
 
     return list.sort((a, b) => (a.raceDate || '9999-12-31').localeCompare(b.raceDate || '9999-12-31'));
   }
+
+  function buildGeneratedWorkouts(planId, startDateStr, weeksCount, paces) {
+    if (!startDateStr || !weeksCount || weeksCount < 1) return [];
+    const [y, m, d] = startDateStr.split('-').map(Number);
+    const startDt = new Date(Date.UTC(y, m - 1, d));
+    const dayOfWeek = startDt.getUTCDay(); // 0=Sun..6=Sat
+    const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const week1Mon = new Date(startDt.getTime());
+    week1Mon.setUTCDate(startDt.getUTCDate() + diffToMon);
+
+    const dayOffsets = [
+      { offset: 1, day: 'Tue', type: 'Easy', minutes: 35 },
+      { offset: 3, day: 'Thu', type: 'Steady', minutes: 40 },
+      { offset: 6, day: 'Sun', type: 'Long', minutes: 60 }
+    ];
+
+    const workouts = [];
+    for (let w = 1; w <= weeksCount; w++) {
+      const isRecovery = weeksCount >= 5 && w === 5;
+      const isTaper = w > weeksCount - 2 && weeksCount >= 4;
+      const mult = isTaper ? 0.7 : isRecovery ? 0.85 : 1.0;
+
+      dayOffsets.forEach((slot, idx) => {
+        const dt = new Date(week1Mon.getTime());
+        dt.setUTCDate(week1Mon.getUTCDate() + (w - 1) * 7 + slot.offset);
+        const isoDate = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+        const mins = Math.max(20, Math.round(slot.minutes * mult));
+        const dummyWorkout = { type: slot.type, minutes: mins };
+        const estKm = estimateDistanceKm(dummyWorkout, paces);
+
+        workouts.push({
+          id: `${planId.slice(0, 8)}_w${String(w).padStart(2, '0')}_${idx + 1}`,
+          week: w,
+          date: isoDate,
+          day: slot.day,
+          type: slot.type,
+          minutes: mins,
+          targetDistanceKm: estKm,
+          details: isRecovery ? 'Recovery week — keep effort relaxed' : isTaper ? 'Taper — keep legs fresh' : `${slot.type} session`,
+          location: ''
+        });
+      });
+    }
+    return workouts;
+  }
+
+  async function saveExtraPlan(planObj) {
+    const st = getState();
+    const list = Array.isArray(st.extraPlans) ? [...st.extraPlans] : [];
+    const idx = list.findIndex(p => p.id === planObj.id);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...planObj };
+    } else {
+      list.push(planObj);
+    }
+    st.extraPlans = list;
+    saveCache();
+
+    if (GitHubSync.getCreds()?.token) {
+      const updated = await GitHubSync.patchWithRetry(
+        EXTRA_PLANS_PATH,
+        (fresh) => {
+          const baseList = Array.isArray(fresh?.plans) ? [...fresh.plans] : [];
+          const fIdx = baseList.findIndex(p => p.id === planObj.id);
+          if (fIdx >= 0) {
+            baseList[fIdx] = { ...baseList[fIdx], ...planObj };
+          } else {
+            baseList.push(planObj);
+          }
+          return { plans: baseList };
+        },
+        `Save plan/event ${planObj.id}`
+      );
+      st.extraPlans = updated.plans || list;
+      st.lastSyncedAt = new Date().toISOString();
+      saveCache();
+    }
+  }
+
   function loadCache() {
     try {
       return JSON.parse(localStorage.getItem(CACHE_KEY));
@@ -224,6 +310,15 @@ function daysUntil(dateStr) {
       state.garminActivities = garminRes.data.activities;
     }
 
+    try {
+      const extraRes = await GitHubSync.readJson(EXTRA_PLANS_PATH);
+      if (extraRes.data && Array.isArray(extraRes.data.plans)) {
+        state.extraPlans = extraRes.data.plans;
+      }
+    } catch {
+      // Keep cached extra plans if not created yet
+    }
+
     // Load weekly log files referenced by workouts
     const weekKeys = new Set();
     (state.plan?.workouts || []).forEach(w => {
@@ -307,6 +402,8 @@ function daysUntil(dateStr) {
     getIsoWeekKey,
     daysUntil,
     getUpcomingEventPlans,
+    buildGeneratedWorkouts,
+    saveExtraPlan,
     saveCache,
     estimateDistanceKm,
     formatPaceFromMinutes,
