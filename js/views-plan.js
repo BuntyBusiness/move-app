@@ -57,7 +57,19 @@ const ViewsPlan = (() => {
   }
 
   function render() {
-  const resolvedAll = plan.workouts.map(MoveState.resolveWorkout);
+    const st = MoveState.getState();
+    const plan = st.plan;
+    if (!plan || !Array.isArray(plan.workouts)) {
+      return `
+        <div class="card-ice">
+          <p class="eyebrow">Plan Overview</p>
+          <h1>No plan loaded</h1>
+          <p class="muted">Tap <strong>Setup</strong> in the top right to connect your private repo.</p>
+        </div>
+      `;
+    }
+
+    const resolvedAll = plan.workouts.map(MoveState.resolveWorkout);
     const totalWeeks = plan.totalWeeks || 10;
     const currentWeek = MoveState.getCurrentWeekNumber();
     const completedWeeks = Math.max(0, currentWeek - 1);
@@ -83,8 +95,6 @@ const ViewsPlan = (() => {
         <div class="card">
           <p class="eyebrow">Weeks (In W${currentWeek})</p>
           <h2>${completedWeeks} / ${totalWeeks}</h2>
-          <p class="muted">${weeksLeft} left to go</p>
-        </div>
           <p class="muted">${weeksLeft} left to go</p>
         </div>
         <div class="card">
