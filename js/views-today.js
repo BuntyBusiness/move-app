@@ -18,7 +18,7 @@ const ViewsToday = (() => {
     openSheet(`
       <p class="eyebrow">Private GitHub Data Store</p>
       <h2>Connect move-data</h2>
-      <p class="muted" style="margin-bottom:16px;">
+      <p class="muted" style="margin-bottom:14px;">
         Stored only on this device. Uses a fine-grained token scoped to your private data repo.
       </p>
       <div class="field-group">
@@ -79,7 +79,7 @@ const ViewsToday = (() => {
     openSheet(`
       <p class="eyebrow">Manual Check-In</p>
       <h2>Log ${workout.type} Run</h2>
-      <p class="muted" style="margin-bottom:16px;">
+      <p class="muted" style="margin-bottom:14px;">
         Garmin uploads will automatically override manual actuals when synced.
       </p>
       <div class="field-group">
@@ -121,7 +121,7 @@ const ViewsToday = (() => {
     openSheet(`
       <p class="eyebrow">Reschedule Run</p>
       <h2>Move ${workout.type} (${workout.minutes ? workout.minutes + ' min' : 'Race'})</h2>
-      <p class="muted" style="margin-bottom:16px;">Currently scheduled for ${workout.day}, ${workout.date}.</p>
+      <p class="muted" style="margin-bottom:14px;">Select a new date for this session.</p>
       <div class="field-group">
         <label class="field-label" for="move-date">New Date</label>
         <input id="move-date" class="field-input" type="date" value="${workout.effectiveDate}" />
@@ -145,6 +145,61 @@ const ViewsToday = (() => {
     });
   }
 
+  function renderTodayActivityCard(workout, planTotalWeeks) {
+    const badgeClass = workout.source === 'garmin'
+      ? 'badge-sage'
+      : workout.status === 'done'
+        ? 'badge-sage'
+        : workout.status === 'skipped'
+          ? 'badge-terra'
+          : 'badge-ice';
+
+    const badgeText = workout.source === 'garmin'
+      ? 'Garmin Synced'
+      : workout.status === 'done'
+        ? 'Done'
+        : workout.status === 'skipped'
+          ? 'Not Run'
+          : `Week ${workout.week} of ${planTotalWeeks}`;
+
+    const targetSummary = workout.minutes
+      ? `${workout.minutes} mins · ~${workout.estimatedKm} km`
+      : `${workout.targetDistanceKm || 21.1} km`;
+
+    return `
+      <div class="card-ice">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px;">
+          <h1 style="margin:0;">${workout.type} Run</h1>
+          <span class="badge ${badgeClass}">${badgeText}</span>
+        </div>
+
+        <p style="font-size:15px;font-weight:500;margin:0 0 6px;">${targetSummary}</p>
+        ${workout.details ? `<p class="muted" style="margin:0;">${workout.details}</p>` : ''}
+
+        ${workout.status === 'done' ? `
+          <div class="card" style="margin-top:12px;padding:12px;background:var(--color-white);">
+            <p class="eyebrow" style="margin-bottom:4px;">Recorded Actual</p>
+            <p style="margin:0;font-size:14px;font-weight:600;">
+              ${workout.actualDistanceKm ?? '—'} km
+              ${workout.actualDuration ? `· ${workout.actualDuration}` : ''}
+              ${workout.actualPace ? `· ${workout.actualPace}` : ''}
+            </p>
+          </div>
+        ` : ''}
+
+        <div class="btn-stack" style="margin-top:14px;">
+          <button class="btn btn-sage today-log-btn" data-wid="${workout.id}" type="button">
+            ${workout.status === 'done' ? 'Edit Manual Log' : 'Mark Run Completed'}
+          </button>
+          <div class="btn-row">
+            <button class="btn btn-secondary today-move-btn" data-wid="${workout.id}" type="button">Move Day</button>
+            <button class="btn btn-secondary today-skip-btn" data-wid="${workout.id}" type="button">Not Run</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function render() {
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
@@ -166,7 +221,7 @@ const ViewsToday = (() => {
     }
 
     const resolvedAll = plan.workouts.map(MoveState.resolveWorkout);
-    const todayWorkout = resolvedAll.find(w => w.effectiveDate === todayStr) || null;
+    const todayWorkouts = resolvedAll.filter(w => w.effectiveDate === todayStr);
     const currentWeekNum = MoveState.getCurrentWeekNumber();
 
     const nonRaceWorkouts = resolvedAll.filter(w => w.type !== 'RACE');
@@ -175,77 +230,22 @@ const ViewsToday = (() => {
     const doneKm = completedWorkouts.reduce((sum, w) => sum + (w.actualDistanceKm || 0), 0);
     const pctKm = totalPlannedKm > 0 ? Math.min(100, Math.round((doneKm / totalPlannedKm) * 100)) : 0;
 
-    let heroHtml = '';
-    if (todayWorkout) {
-      const badgeClass = todayWorkout.source === 'garmin'
-        ? 'badge-sage'
-        : todayWorkout.status === 'done'
-          ? 'badge-sage'
-          : todayWorkout.status === 'skipped'
-            ? 'badge-terra'
-            : 'badge-ice';
-      const badgeText = todayWorkout.source === 'garmin'
-        ? 'Garmin Synced'
-        : todayWorkout.status === 'done'
-          ? 'Done (Manual)'
-          : todayWorkout.status === 'skipped'
-            ? 'Not Run'
-            : `Week ${todayWorkout.week} of ${plan.totalWeeks}`;
-
-      const timeAndDistText = todayWorkout.minutes
-        ? `${todayWorkout.minutes} mins · ~${todayWorkout.estimatedKm} km`
-        : `${todayWorkout.targetDistanceKm || 21.1} km`;
-
-      heroHtml = `
+    const heroHtml = todayWorkouts.length > 0
+      ? todayWorkouts.map(w => renderTodayActivityCard(w, plan.totalWeeks)).join('')
+      : `
         <div class="card-ice">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-            <span class="eyebrow" style="margin:0;">Today · ${todayStr}</span>
-            <span class="badge ${badgeClass}">${badgeText}</span>
-          </div>
-          <h1>${todayWorkout.type} Run</h1>
-          <p style="font-size:17px;font-weight:600;margin:0 0 8px;">${timeAndDistText}</p>
-          ${todayWorkout.details ? `<p class="muted" style="margin-bottom:6px;">${todayWorkout.details}</p>` : ''}
-          ${todayWorkout.location ? `<p class="muted" style="font-size:13px;">Location: ${todayWorkout.location}</p>` : ''}
-
-          ${todayWorkout.status === 'done' ? `
-            <div class="card" style="margin-top:14px;padding:14px;">
-              <p class="eyebrow">Recorded Actual</p>
-              <p style="margin:0;font-weight:700;">
-                ${todayWorkout.actualDistanceKm ?? '—'} km
-                ${todayWorkout.actualDuration ? `· ${todayWorkout.actualDuration}` : ''}
-                ${todayWorkout.actualPace ? `· ${todayWorkout.actualPace}` : ''}
-              </p>
-            </div>
-          ` : ''}
-
-          <div class="btn-stack">
-            <button id="today-log-btn" class="btn btn-sage" type="button">
-              ${todayWorkout.status === 'done' ? 'Edit Manual Log' : 'Mark Run Completed'}
-            </button>
-            <div class="btn-row">
-              <button id="today-move-btn" class="btn btn-secondary" type="button">Move Day</button>
-              <button id="today-skip-btn" class="btn btn-secondary" type="button">Not Run</button>
-            </div>
-          </div>
+          <h1>Rest Day</h1>
+          <p class="muted" style="margin:0;">No run scheduled today. Check Week or Plan anytime.</p>
         </div>
       `;
-    } else {
-      heroHtml = `
-        <div class="card-ice">
-          <p class="eyebrow">Today · ${todayStr}</p>
-          <h1>No run scheduled</h1>
-          <p class="muted">Rest or recovery day. Enjoy the spacing and check Week or Plan anytime.</p>
-        </div>
-      `;
-    }
 
     return `
       ${heroHtml}
 
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;">
-          <p class="eyebrow">${plan.name}</p>
-          <span class="muted" style="font-size:13px;">Week ${currentWeekNum}/${plan.totalWeeks}</span>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">
+          <p class="eyebrow" style="margin:0;">${plan.name}</p>
+          <span class="muted">Week ${currentWeekNum}/${plan.totalWeeks}</span>
         </div>
         <h2>${doneKm.toFixed(1)} / ${totalPlannedKm.toFixed(1)} km</h2>
         <p class="muted">${completedWorkouts.length} of ${nonRaceWorkouts.length} training runs logged</p>
@@ -262,24 +262,36 @@ const ViewsToday = (() => {
 
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
-    const todayWorkout = (st.plan?.workouts || [])
+    const todayWorkouts = (st.plan?.workouts || [])
       .map(MoveState.resolveWorkout)
-      .find(w => w.effectiveDate === todayStr);
+      .filter(w => w.effectiveDate === todayStr);
 
-    if (!todayWorkout) return;
+    if (!todayWorkouts.length) return;
 
-    const logBtn = document.getElementById('today-log-btn');
-    const moveBtn = document.getElementById('today-move-btn');
-    const skipBtn = document.getElementById('today-skip-btn');
+    const findWorkout = (id) => todayWorkouts.find(w => w.id === id);
 
-    if (logBtn) logBtn.addEventListener('click', () => openLogSheet(todayWorkout));
-    if (moveBtn) moveBtn.addEventListener('click', () => openMoveSheet(todayWorkout));
-    if (skipBtn) {
-      skipBtn.addEventListener('click', async () => {
-        await MoveState.saveWorkoutLog(todayWorkout, { status: 'skipped' });
+    document.querySelectorAll('.today-log-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const w = findWorkout(btn.dataset.wid);
+        if (w) openLogSheet(w);
+      });
+    });
+
+    document.querySelectorAll('.today-move-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const w = findWorkout(btn.dataset.wid);
+        if (w) openMoveSheet(w);
+      });
+    });
+
+    document.querySelectorAll('.today-skip-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const w = findWorkout(btn.dataset.wid);
+        if (!w) return;
+        await MoveState.saveWorkoutLog(w, { status: 'skipped' });
         if (window.MoveApp) window.MoveApp.renderCurrentTab();
       });
-    }
+    });
   }
 
   return {
@@ -290,5 +302,172 @@ const ViewsToday = (() => {
     openLogSheet,
     openMoveSheet,
     closeSheet
+  };
+})();
+```[cite: 2]
+
+---
+
+### 2. Complete `js/views-week.js`
+
+```javascript
+const ViewsWeek = (() => {
+  function renderWeekStrip(totalWeeks, currentWeek, selectedWeek) {
+    const segments = [];
+    for (let w = 1; w <= totalWeeks; w++) {
+      let stateClass = 'is-future';
+      if (w < currentWeek) stateClass = 'is-done';
+      else if (w === currentWeek) stateClass = 'is-active';
+
+      const selectedClass = w === selectedWeek ? 'is-selected' : '';
+      segments.push(`
+        <button
+          type="button"
+          class="week-seg ${stateClass} ${selectedClass}"
+          data-week="${w}"
+          aria-label="Week ${w}"
+        >
+          <span class="week-seg-line"></span>
+          <span class="week-seg-label">${w}</span>
+        </button>
+      `);
+    }
+
+    return `
+      <div class="card week-strip" role="group" aria-label="Weeks progress">
+        ${segments.join('')}
+      </div>
+    `;
+  }
+
+  function renderWorkoutRow(w) {
+    const statusBadge = w.source === 'garmin'
+      ? '<span class="badge badge-sage">Garmin</span>'
+      : w.status === 'done'
+        ? '<span class="badge badge-sage">Done</span>'
+        : w.status === 'skipped'
+          ? '<span class="badge badge-terra">Not Run</span>'
+          : '<span class="badge badge-ice">Planned</span>';
+
+    const movedNote = w.log?.status === 'moved' && w.log?.movedToDate
+      ? `<span class="muted" style="font-size:12px;"> · Moved to ${w.log.movedToDate}</span>`
+      : '';
+
+    const actualOrTarget = w.status === 'done'
+      ? `${w.actualDistanceKm ?? w.estimatedKm} km${w.actualDuration ? ` · ${w.actualDuration}` : ''}`
+      : w.minutes
+        ? `${w.minutes} min · ~${w.estimatedKm} km`
+        : `${w.targetDistanceKm || 21.1} km`;
+
+    return `
+      <div class="card" style="padding:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+          <span class="eyebrow" style="margin:0;">${w.day} · ${w.effectiveDate}${movedNote}</span>
+          ${statusBadge}
+        </div>
+        <h3 style="margin:0 0 2px;">${w.type}</h3>
+        <p style="margin:0 0 4px;font-size:14px;font-weight:500;">${actualOrTarget}</p>
+        ${w.details ? `<p class="muted" style="margin:0 0 10px;">${w.details}</p>` : '<div style="height:8px;"></div>'}
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary week-log-btn" data-wid="${w.id}" style="min-height:38px;padding:6px 10px;font-size:13px;">
+            ${w.status === 'done' ? 'Edit Log' : 'Log Run'}
+          </button>
+          <button type="button" class="btn btn-secondary week-move-btn" data-wid="${w.id}" style="min-height:38px;padding:6px 10px;font-size:13px;">
+            Move
+          </button>
+          <button type="button" class="btn btn-secondary week-skip-btn" data-wid="${w.id}" style="min-height:38px;padding:6px 10px;font-size:13px;">
+            ${w.status === 'skipped' ? 'Undo Skip' : 'Skip'}
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function render() {
+    const st = MoveState.getState();
+    const plan = st.plan;
+
+    if (!plan || !Array.isArray(plan.workouts)) {
+      return `
+        <div class="card-ice">
+          <p class="eyebrow">Week View</p>
+          <h1>No training plan loaded</h1>
+          <p class="muted">Connect <code>move-data</code> via <strong>Setup</strong> in the top right.</p>
+        </div>
+      `;
+    }
+
+    const totalWeeks = plan.totalWeeks || 10;
+    const currentWeek = MoveState.getCurrentWeekNumber();
+    const selectedWeek = st.selectedWeek || currentWeek;
+
+    const resolvedAll = plan.workouts.map(MoveState.resolveWorkout);
+    const weekWorkouts = resolvedAll.filter(w => w.week === selectedWeek);
+    const weekEstKm = weekWorkouts.reduce((sum, w) => sum + (w.estimatedKm || 0), 0);
+    const weekDoneKm = weekWorkouts.reduce((sum, w) => sum + (w.status === 'done' ? (w.actualDistanceKm || 0) : 0), 0);
+
+    return `
+      ${renderWeekStrip(totalWeeks, currentWeek, selectedWeek)}
+
+      <div class="card" style="padding:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <h2 style="margin:0;">Week ${selectedWeek} of ${totalWeeks}</h2>
+          <span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        ${weekWorkouts.length
+          ? weekWorkouts.map(renderWorkoutRow).join('')
+          : '<div class="card"><p class="muted" style="margin:0;">No sessions scheduled for this week.</p></div>'}
+      </div>
+    `;
+  }
+
+  function bindEvents() {
+    document.querySelectorAll('.week-seg').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const wk = parseInt(btn.dataset.week, 10);
+        if (!Number.isFinite(wk)) return;
+        const st = MoveState.getState();
+        st.selectedWeek = wk;
+        MoveState.saveCache();
+        if (window.MoveApp) window.MoveApp.renderCurrentTab();
+      });
+    });
+
+    const st = MoveState.getState();
+    const resolvedAll = (st.plan?.workouts || []).map(MoveState.resolveWorkout);
+    const findWorkout = (id) => resolvedAll.find(w => w.id === id);
+
+    document.querySelectorAll('.week-log-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const w = findWorkout(btn.dataset.wid);
+        if (w) ViewsToday.openLogSheet(w);
+      });
+    });
+
+    document.querySelectorAll('.week-move-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const w = findWorkout(btn.dataset.wid);
+        if (w) ViewsToday.openMoveSheet(w);
+      });
+    });
+
+    document.querySelectorAll('.week-skip-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const w = findWorkout(btn.dataset.wid);
+        if (!w) return;
+        const nextStatus = w.status === 'skipped' ? 'planned' : 'skipped';
+        await MoveState.saveWorkoutLog(w, { status: nextStatus });
+        if (window.MoveApp) window.MoveApp.renderCurrentTab();
+      });
+    });
+  }
+
+  return {
+    render,
+    bindEvents
   };
 })();
