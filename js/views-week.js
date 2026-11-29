@@ -155,6 +155,11 @@ const ViewsWeek = (() => {
 
   return {
     render,
-    bindEvents
+    bindEvents,
+    openSheet,
+    openTokenSheet,
+    openLogSheet,
+    openMoveSheet,
+    closeSheet
   };
 })();
