@@ -304,7 +304,6 @@ const ViewsToday = (() => {
     closeSheet
   };
 })();
-```[cite: 2]
 
 ---
 
