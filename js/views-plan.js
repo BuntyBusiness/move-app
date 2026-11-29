@@ -1,319 +1,200 @@
 const ViewsPlan = (() => {
-  const expandedPlanIds = new Set();
-  let showPaceGuide = false;
+  const expandedIds = new Set();
 
-  const PACE_AND_WORKOUT_DEFINITIONS = [
-    {
-      term: 'Easy',
-      summary: 'Conversational pace where you can speak in full sentences without gasping. Builds aerobic endurance with low fatigue.'
+  const COURSE_PRESETS = {
+    'palm-drive': {
+      routeLabel: 'Loop / Out & Back',
+      routePoints: '12,50 28,22 65,16 112,24 128,44 92,52 46,48 12,50',
+      start: [12, 50],
+      finish: [16, 48],
+      elevGain: '+95 m',
+      elevPoints: [12, 18, 26, 22, 34, 42, 31, 24, 16, 12]
     },
-    {
-      term: 'Steady',
-      summary: 'Comfortably hard rhythm (roughly marathon to half-marathon effort). Controlled breathing; you can manage short phrases.'
+    'malta': {
+      routeLabel: 'Point-to-Point',
+      routePoints: '12,18 36,24 58,36 84,34 108,44 128,48',
+      start: [12, 18],
+      finish: [128, 48],
+      elevGain: '-165 m net',
+      elevPoints: [54, 48, 39, 35, 38, 28, 22, 18, 14, 10]
     },
-    {
-      term: 'Hard',
-      summary: 'Strong, focused effort above steady pace, held cleanly without sprinting out of control.'
-    },
-    {
-      term: 'Strides',
-      summary: '4–6 short pickups of ~20 seconds at quick, relaxed speed with plenty of walk or easy jog recovery between reps to wake up leg turnover.'
-    },
-    {
-      term: 'Long',
-      summary: 'Extended aerobic run at an easy, sustainable pace to build stamina and time on feet; optional gentle finish only if feeling fresh.'
-    },
-    {
-      term: 'Shakeout',
-      summary: 'Short, light 15–20 minute easy run (often before a race) to stay loose without adding fatigue.'
+    'maggiore': {
+      routeLabel: 'Lakeside P2P',
+      routePoints: '14,52 24,38 44,34 68,26 94,22 126,14',
+      start: [14, 52],
+      finish: [126, 14],
+      elevGain: '+120 m',
+      elevPoints: [16, 20, 18, 25, 22, 28, 24, 19, 21, 17]
     }
-  ];
+  };
 
-  async function savePaces(easyVal, steadyVal) {
-    const st = MoveState.getState();
-    if (!st.plan) return;
-
-    const easyMin = parseFloat(easyVal);
-    const steadyMin = parseFloat(steadyVal);
-    if (!Number.isFinite(easyMin) || !Number.isFinite(steadyMin)) return;
-
-    st.plan.paces = {
-      easyMinPerKm: easyMin,
-      steadyMinPerKm: steadyMin
-    };
-    st.plan.workouts = st.plan.workouts.map(w => ({
-      ...w,
-      targetDistanceKm: MoveState.estimateDistanceKm(w, st.plan.paces)
-    }));
-    MoveState.saveCache();
-
-    if (GitHubSync.getCreds()?.token) {
-      const updatedPlan = await GitHubSync.patchWithRetry(
-        'plans/palm-drive-hm-2026.json',
-        (fresh) => {
-          const base = fresh || st.plan;
-          base.paces = { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin };
-          base.workouts = base.workouts.map(w => ({
-            ...w,
-            targetDistanceKm: MoveState.estimateDistanceKm(w, base.paces)
-          }));
-          return base;
-        },
-        `Update target paces (Easy ${easyMin}, Steady ${steadyMin})`
-      );
-      st.plan = updatedPlan;
-      st.lastSyncedAt = new Date().toISOString();
-      MoveState.saveCache();
+  function detectPreset(item) {
+    if (item.coursePreset && COURSE_PRESETS[item.coursePreset]) {
+      return COURSE_PRESETS[item.coursePreset];
     }
+    const title = (item.name || item.title || '').toLowerCase();
+    if (title.includes('malta')) return COURSE_PRESETS['malta'];
+    if (title.includes('maggiore')) return COURSE_PRESETS['maggiore'];
+    if (title.includes('palm')) return COURSE_PRESETS['palm-drive'];
+    return null;
   }
 
-  function openAddPlanSheet() {
-    const defaultEasy = MoveState.getState().plan?.paces?.easyMinPerKm ?? 6.0;
-    const defaultSteady = MoveState.getState().plan?.paces?.steadyMinPerKm ?? 5.75;
+  function buildElevationSvg(elevPoints, gainLabel) {
+    const w = 140;
+    const h = 64;
+    const padX = 8;
+    const padTop = 10;
+    const padBottom = 12;
+    const usableW = w - padX * 2;
+    const usableH = h - padTop - padBottom;
 
+    const min = Math.min(...elevPoints);
+    const max = Math.max(...elevPoints);
+    const span = Math.max(1, max - min);
+
+    const coords = elevPoints.map((val, idx) => {
+      const x = padX + (idx / (elevPoints.length - 1)) * usableW;
+      const y = padTop + usableH - ((val - min) / span) * usableH;
+      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+    });
+
+    const linePts = coords.map(([x, y]) => `${x},${y}`).join(' ');
+    const areaPts = `${padX},${h - padBottom} ${linePts} ${w - padX},${h - padBottom}`;
+
+    return `
+      <div class="course-box">
+        <div class="course-box-header">
+          <span class="course-box-title">Elevation</span>
+          <span class="course-box-meta">${gainLabel}</span>
+        </div>
+        <svg class="course-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Elevation profile ${gainLabel}">
+          <line x1="${padX}" y1="${h - padBottom}" x2="${w - padX}" y2="${h - padBottom}" stroke="rgba(25,28,26,0.12)" stroke-width="1" />
+          <polygon points="${areaPts}" fill="rgba(166, 180, 110, 0.32)" />
+          <polyline points="${linePts}" fill="none" stroke="#A6B46E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          <text x="${padX}" y="${h - 2}" font-size="8" fill="rgba(25,28,26,0.55)">Start</text>
+          <text x="${w - padX}" y="${h - 2}" font-size="8" text-anchor="end" fill="rgba(25,28,26,0.55)">Finish</text>
+        </svg>
+      </div>
+    `;
+  }
+
+  function buildRouteSvg(preset) {
+    const w = 140;
+    const h = 64;
+    const [sx, sy] = preset.start;
+    const [fx, fy] = preset.finish;
+
+    return `
+      <div class="course-box">
+        <div class="course-box-header">
+          <span class="course-box-title">Route</span>
+          <span class="course-box-meta">${preset.routeLabel}</span>
+        </div>
+        <svg class="course-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Simplified route map">
+          <rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="8" fill="rgba(225, 245, 250, 0.55)" />
+          <polyline
+            points="${preset.routePoints}"
+            fill="none"
+            stroke="#80321E"
+            stroke-width="2.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <circle cx="${sx}" cy="${sy}" r="3.5" fill="#FFFFFF" stroke="#80321E" stroke-width="2" />
+          <circle cx="${fx}" cy="${fy}" r="3.5" fill="#A6B46E" stroke="#191C1A" stroke-width="1.2" />
+        </svg>
+      </div>
+    `;
+  }
+
+  function renderCourseVisuals(item) {
+    const preset = detectPreset(item);
+    if (!preset) return '';
+    return `
+      <div class="course-visuals">
+        ${buildRouteSvg(preset)}
+        ${buildElevationSvg(preset.elevPoints, preset.elevGain)}
+      </div>
+    `;
+  }
+
+  function daysUntil(dateStr) {
+    if (!dateStr) return null;
+    const target = new Date(`${dateStr}T00:00:00`);
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const diff = Math.round((target - now) / 86400000);
+    return diff;
+  }
+
+  function formatCountdown(days) {
+    if (days === null) return '';
+    if (days < 0) return 'Completed';
+    if (days === 0) return 'Race Day!';
+    if (days === 1) return '1 day to go';
+    return `${days} days to go`;
+  }
+
+  function openAddOrEditEventSheet(existing = null) {
+    const isEdit = Boolean(existing);
     ViewsToday.openSheet(`
-      <p class="eyebrow">New Event or Training Block</p>
-      <h2>Add Plan or Race</h2>
-      <p class="muted" style="margin-bottom:14px;">
-        Add an official race or an in-between training block. Saves to <code>plans/extra-plans.json</code>.
-      </p>
-
+      <p class="eyebrow">${isEdit ? 'Edit Event' : 'Upcoming Race / Goal'}</p>
+      <h2>${isEdit ? existing.name : 'Add Plan / Event'}</h2>
       <div class="field-group">
-        <label class="field-label" for="new-plan-type">Type</label>
-        <select id="new-plan-type" class="field-input">
-          <option value="race">Official Race Event</option>
-          <option value="block">In-Between Training Plan</option>
-        </select>
+        <label class="field-label" for="ev-name">Event Name</label>
+        <input id="ev-name" class="field-input" type="text" value="${existing?.name || ''}" placeholder="e.g. Zurich Half Marathon" />
       </div>
-
       <div class="field-group">
-        <label class="field-label" for="new-plan-name">Name</label>
-        <input id="new-plan-name" class="field-input" type="text" placeholder="e.g. Base Block or Zurich Half" />
+        <label class="field-label" for="ev-date">Race Date</label>
+        <input id="ev-date" class="field-input" type="date" value="${existing?.raceDate || ''}" />
       </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div class="field-group">
-          <label class="field-label" for="new-plan-date">Target / Race Date</label>
-          <input id="new-plan-date" class="field-input" type="date" value="2027-02-28" />
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="new-plan-dist">Distance (km, optional)</label>
-          <input id="new-plan-dist" class="field-input" type="number" step="0.001" inputmode="decimal" placeholder="21.1" />
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div class="field-group">
-          <label class="field-label" for="new-plan-status">Registration</label>
-          <select id="new-plan-status" class="field-input">
-            <option value="not_registered">Not signed up yet</option>
-            <option value="registered">Registered</option>
-            <option value="training_block">Training block</option>
-          </select>
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="new-plan-weeks">Weeks (for plan block)</label>
-          <input id="new-plan-weeks" class="field-input" type="number" min="1" max="24" inputmode="numeric" placeholder="e.g. 6" />
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div class="field-group">
-          <label class="field-label" for="new-plan-entry">Entry ID (optional)</label>
-          <input id="new-plan-entry" class="field-input" type="text" placeholder="e.g. 2282635" />
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="new-plan-bib">Race Number (optional)</label>
-          <input id="new-plan-bib" class="field-input" type="text" placeholder="e.g. 1042" />
-        </div>
-      </div>
-
       <div class="field-group">
-        <label class="field-label" for="new-plan-loc">Location / Course Notes</label>
-        <input id="new-plan-loc" class="field-input" type="text" placeholder="Start/finish or location" />
+        <label class="field-label" for="ev-loc">Location</label>
+        <input id="ev-loc" class="field-input" type="text" value="${existing?.location || ''}" placeholder="City, Country" />
       </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div class="field-group">
-          <label class="field-label" for="new-plan-easy">Easy Pace (min/km)</label>
-          <input id="new-plan-easy" class="field-input" type="number" step="0.05" inputmode="decimal" value="${defaultEasy}" />
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="new-plan-steady">Steady Pace (min/km)</label>
-          <input id="new-plan-steady" class="field-input" type="number" step="0.05" inputmode="decimal" value="${defaultSteady}" />
-        </div>
-      </div>
-
       <div class="field-group">
-        <label class="field-label" for="new-plan-notes">Notes</label>
-        <input id="new-plan-notes" class="field-input" type="text" placeholder="Goal time, taper notes, or link" />
+        <label class="field-label" for="ev-dist">Distance</label>
+        <input id="ev-dist" class="field-input" type="text" value="${existing?.distance || '21.1 km'}" placeholder="21.1 km or 42.2 km" />
       </div>
-
+      <div class="field-group">
+        <label class="field-label" for="ev-goal">Goal Time / Pace</label>
+        <input id="ev-goal" class="field-input" type="text" value="${existing?.goalTime || ''}" placeholder="e.g. Sub 2:05:00" />
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="ev-notes">Course & Logistics Notes</label>
+        <input id="ev-notes" class="field-input" type="text" value="${existing?.notes || ''}" placeholder="Start time, bib pickup, terrain..." />
+      </div>
       <div class="btn-stack">
-        <button id="create-plan-submit-btn" class="btn btn-sage" type="button">Save Plan / Event</button>
-        <button id="close-add-plan-btn" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="save-ev-btn" class="btn btn-primary" type="button">${isEdit ? 'Save Changes' : 'Add Event'}</button>
+        <button id="cancel-ev-btn" class="btn btn-ghost" type="button">Cancel</button>
       </div>
     `);
 
-    document.getElementById('close-add-plan-btn').addEventListener('click', ViewsToday.closeSheet);
-    document.getElementById('create-plan-submit-btn').addEventListener('click', async () => {
-      const name = document.getElementById('new-plan-name').value.trim();
-      if (!name) return;
+    document.getElementById('cancel-ev-btn').addEventListener('click', ViewsToday.closeSheet);
+    document.getElementById('save-ev-btn').addEventListener('click', async () => {
+      const name = document.getElementById('ev-name').value.trim();
+      const raceDate = document.getElementById('ev-date').value;
+      if (!name || !raceDate) return;
 
-      const kind = document.getElementById('new-plan-type').value;
-      const raceDate = document.getElementById('new-plan-date').value || null;
-      const distRaw = parseFloat(document.getElementById('new-plan-dist').value);
-      const regStatus = document.getElementById('new-plan-status').value;
-      const weeksCount = parseInt(document.getElementById('new-plan-weeks').value, 10) || null;
-      const entryId = document.getElementById('new-plan-entry').value.trim() || null;
-      const raceNumber = document.getElementById('new-plan-bib').value.trim() || null;
-      const location = document.getElementById('new-plan-loc').value.trim();
-      const notes = document.getElementById('new-plan-notes').value.trim();
-      const easyMin = parseFloat(document.getElementById('new-plan-easy').value) || 6.0;
-      const steadyMin = parseFloat(document.getElementById('new-plan-steady').value) || 5.75;
-
-      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plan';
-      const id = `${slug}-${Date.now().toString().slice(-4)}`;
-      const paces = { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin };
-
-      const newPlan = {
-        id,
+      const payload = {
+        id: existing?.id || `event-${Date.now()}`,
         name,
-        kind,
         raceDate,
-        raceDistanceKm: Number.isFinite(distRaw) ? distRaw : null,
-        totalWeeks: weeksCount,
-        paces,
-        workouts: weeksCount ? MoveState.buildGeneratedWorkouts(id, raceDate, weeksCount, paces) : [],
-        eventMeta: {
-          registrationStatus: regStatus,
-          entryId,
-          raceNumber,
-          location,
-          notes
-        }
+        location: document.getElementById('ev-loc').value.trim(),
+        distance: document.getElementById('ev-dist').value.trim(),
+        goalTime: document.getElementById('ev-goal').value.trim(),
+        notes: document.getElementById('ev-notes').value.trim()
       };
 
-      await MoveState.saveExtraPlan(newPlan);
-      ViewsToday.closeSheet();
-      if (window.MoveApp) window.MoveApp.renderCurrentTab();
-    });
-  }
-
-  function openEditEventSheet(item) {
-    const meta = item.eventMeta || {};
-    const easyVal = item.paces?.easyMinPerKm ?? MoveState.getState().plan?.paces?.easyMinPerKm ?? 6.0;
-    const steadyVal = item.paces?.steadyMinPerKm ?? MoveState.getState().plan?.paces?.steadyMinPerKm ?? 5.75;
-
-    ViewsToday.openSheet(`
-      <p class="eyebrow">Update Event & Plan Details</p>
-      <h2>Edit ${item.name}</h2>
-      <p class="muted" style="margin-bottom:14px;">
-        Add your race number once assigned, update registration status, or refine notes and paces.
-      </p>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div class="field-group">
-          <label class="field-label" for="edit-reg-status">Registration Status</label>
-          <select id="edit-reg-status" class="field-input">
-            <option value="not_registered" ${meta.registrationStatus === 'not_registered' ? 'selected' : ''}>Not signed up yet</option>
-            <option value="registered" ${meta.registrationStatus === 'registered' ? 'selected' : ''}>Registered</option>
-            <option value="training_block" ${meta.registrationStatus === 'training_block' ? 'selected' : ''}>Training block</option>
-          </select>
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="edit-race-date">Event / Target Date</label>
-          <input id="edit-race-date" class="field-input" type="date" value="${item.raceDate || ''}" />
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div class="field-group">
-          <label class="field-label" for="edit-entry-id">Entry ID</label>
-          <input id="edit-entry-id" class="field-input" type="text" value="${meta.entryId || ''}" placeholder="e.g. 2282635" />
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="edit-race-number">Race / Bib Number</label>
-          <input id="edit-race-number" class="field-input" type="text" value="${meta.raceNumber || ''}" placeholder="Assigned closer to race" />
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div class="field-group">
-          <label class="field-label" for="edit-easy-pace">Easy Pace (min/km)</label>
-          <input id="edit-easy-pace" class="field-input" type="number" step="0.05" inputmode="decimal" value="${easyVal}" />
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="edit-steady-pace">Steady Pace (min/km)</label>
-          <input id="edit-steady-pace" class="field-input" type="number" step="0.05" inputmode="decimal" value="${steadyVal}" />
-        </div>
-      </div>
-
-      <div class="field-group">
-        <label class="field-label" for="edit-notes">Notes</label>
-        <input id="edit-notes" class="field-input" type="text" value="${meta.notes || ''}" placeholder="Plan or race notes" />
-      </div>
-
-      <div class="btn-stack">
-        <button id="save-edit-event-btn" class="btn btn-primary" type="button">Save Changes</button>
-        <button id="cancel-edit-event-btn" class="btn btn-ghost" type="button">Cancel</button>
-      </div>
-    `);
-
-    document.getElementById('cancel-edit-event-btn').addEventListener('click', ViewsToday.closeSheet);
-    document.getElementById('save-edit-event-btn').addEventListener('click', async () => {
-      const regStatus = document.getElementById('edit-reg-status').value;
-      const raceDate = document.getElementById('edit-race-date').value || item.raceDate;
-      const entryId = document.getElementById('edit-entry-id').value.trim() || null;
-      const raceNumber = document.getElementById('edit-race-number').value.trim() || null;
-      const easyMin = parseFloat(document.getElementById('edit-easy-pace').value) || easyVal;
-      const steadyMin = parseFloat(document.getElementById('edit-steady-pace').value) || steadyVal;
-      const notes = document.getElementById('edit-notes').value.trim();
-
-      const st = MoveState.getState();
-      if (item.id === st.plan?.id) {
-        st.plan.raceDate = raceDate;
-        st.plan.paces = { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin };
-        st.plan.eventMeta = { ...meta, registrationStatus: regStatus, entryId, raceNumber, notes };
-        st.plan.workouts = (st.plan.workouts || []).map(w => ({
-          ...w,
-          targetDistanceKm: MoveState.estimateDistanceKm(w, st.plan.paces)
-        }));
-        MoveState.saveCache();
-
-        if (GitHubSync.getCreds()?.token) {
-          const updated = await GitHubSync.patchWithRetry(
-            'plans/palm-drive-hm-2026.json',
-            (fresh) => {
-              const base = fresh || st.plan;
-              base.raceDate = raceDate;
-              base.paces = { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin };
-              base.eventMeta = { ...(base.eventMeta || {}), registrationStatus: regStatus, entryId, raceNumber, notes };
-              base.workouts = (base.workouts || []).map(w => ({
-                ...w,
-                targetDistanceKm: MoveState.estimateDistanceKm(w, base.paces)
-              }));
-              return base;
-            },
-            `Update event details for ${item.id}`
-          );
-          st.plan = updated;
-          st.lastSyncedAt = new Date().toISOString();
-          MoveState.saveCache();
-        }
+      if (typeof MoveState.saveExtraPlan === 'function') {
+        await MoveState.saveExtraPlan(payload);
       } else {
-        await MoveState.saveExtraPlan({
-          ...item,
-          raceDate,
-          paces: { easyMinPerKm: easyMin, steadyMinPerKm: steadyMin },
-          eventMeta: {
-            ...meta,
-            registrationStatus: regStatus,
-            entryId,
-            raceNumber,
-            notes
-          }
-        });
+        const st = MoveState.getState();
+        st.extraPlans = st.extraPlans || [];
+        const idx = st.extraPlans.findIndex(p => p.id === payload.id);
+        if (idx >= 0) st.extraPlans[idx] = payload;
+        else st.extraPlans.push(payload);
+        MoveState.saveCache();
       }
 
       ViewsToday.closeSheet();
@@ -321,110 +202,43 @@ const ViewsPlan = (() => {
     });
   }
 
-  function exportFullBackup() {
-    const st = MoveState.getState();
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      plan: st.plan,
-      extraPlans: st.extraPlans || [],
-      logsByWeek: st.logsByWeek,
-      garminActivities: st.garminActivities
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `move-backup-${MoveState.getTodayStr()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }
-
-  function formatCountdownBadge(raceDate) {
-    const days = MoveState.daysUntil(raceDate);
-    if (days === null) return 'Date TBD';
-    if (days > 1) return `${days} days left`;
-    if (days === 1) return 'Tomorrow';
-    if (days === 0) return 'Race Day';
-    return `${Math.abs(days)}d ago`;
-  }
-
-  function renderPlanCard(item, isPrimaryActivePlan, resolvedAll) {
-    const isOpen = expandedPlanIds.has(item.id);
-    const countdownText = formatCountdownBadge(item.raceDate);
-    const meta = item.eventMeta || {};
-    const hasStructuredPlan = Array.isArray(item.workouts) && item.workouts.length > 0 && item.totalWeeks;
-
-    let progressSummary = item.kind === 'block' ? 'In-between training block' : 'Event milestone saved';
-    if (hasStructuredPlan) {
-      const totalWeeks = item.totalWeeks;
-      const currentWeek = MoveState.getCurrentWeekNumber();
-      const completedWeeks = Math.max(0, currentWeek - 1);
-      const weeksLeft = Math.max(0, totalWeeks - completedWeeks);
-      progressSummary = `Week ${currentWeek}/${totalWeeks} · ${completedWeeks} done, ${weeksLeft} left`;
-    } else if (meta.registrationStatus === 'registered') {
-      progressSummary = 'Registered · Training plan not added yet';
-    } else if (meta.registrationStatus === 'not_registered') {
-      progressSummary = 'Planned event · Not signed up yet';
-    }
-
-    const statusBadge = isPrimaryActivePlan
-      ? '<span class="badge badge-sage">Active Plan</span>'
-      : meta.registrationStatus === 'registered'
-        ? '<span class="badge badge-sage">Registered</span>'
-        : '<span class="badge badge-ice">Planned</span>';
-
-    const easyVal = item.paces?.easyMinPerKm ?? MoveState.getState().plan?.paces?.easyMinPerKm ?? 6.0;
-    const steadyVal = item.paces?.steadyMinPerKm ?? MoveState.getState().plan?.paces?.steadyMinPerKm ?? 5.75;
+  function renderEventCard(item, isPrimary = false) {
+    const id = item.id || item.name;
+    const isOpen = expandedIds.has(id) || isPrimary;
+    const dLeft = daysUntil(item.raceDate);
+    const countdown = formatCountdown(dLeft);
 
     return `
-      <div class="${isPrimaryActivePlan ? 'card-ice' : 'card'}" style="padding:18px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-          <span class="eyebrow" style="margin:0;">${item.raceDate || 'TBD'} · ${countdownText}</span>
-          ${statusBadge}
+      <div class="${isPrimary ? 'card-ice' : 'card'}" style="padding:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+          <div>
+            <p class="eyebrow" style="margin:0 0 2px;">${item.raceDate || 'TBD'}${item.location ? ` · ${item.location}` : ''}</p>
+            <h2 style="margin:0;">${item.name}</h2>
+          </div>
+          ${countdown ? `<span class="badge ${isPrimary ? 'badge-sage' : 'badge-ice'}">${countdown}</span>` : ''}
         </div>
-        <h2 style="margin-bottom:4px;">${item.name}</h2>
-        <p class="muted" style="font-size:14px;">
-          ${item.raceDistanceKm ? `${item.raceDistanceKm} km` : ''}${item.raceDistanceKm && progressSummary ? ' · ' : ''}${progressSummary}
+
+        <p class="muted" style="margin:6px 0 0;">
+          ${item.distance || '21.1 km'}${item.goalTime ? ` · Goal: ${item.goalTime}` : ''}
         </p>
 
-        <div class="btn-row" style="margin-top:12px;">
-          <button type="button" class="btn btn-secondary plan-toggle-btn" data-pid="${item.id}" style="min-height:42px;font-size:14px;">
-            ${isOpen ? 'Hide Details' : 'Details'}
-          </button>
-          <button type="button" class="btn btn-secondary plan-edit-btn" data-pid="${item.id}" style="min-height:42px;font-size:14px;">
-            Edit Details
-          </button>
-        </div>
-
         ${isOpen ? `
-          <div class="card" style="margin-top:12px;padding:14px;background:var(--color-white);">
-            ${meta.location ? `<p style="margin:0 0 6px;font-size:14px;"><strong>Course:</strong> ${meta.location}</p>` : ''}
-            ${meta.entryId ? `<p style="margin:0 0 6px;font-size:14px;"><strong>Entry ID:</strong> ${meta.entryId}</p>` : ''}
-            <p style="margin:0 0 6px;font-size:14px;">
-              <strong>Race Number:</strong> ${meta.raceNumber ? meta.raceNumber : 'Not assigned yet'}
-            </p>
-            ${item.paces ? `
-              <p style="margin:0 0 6px;font-size:14px;">
-                <strong>Target Paces:</strong> Easy ${MoveState.formatPaceFromMinutes(easyVal)} · Steady ${MoveState.formatPaceFromMinutes(steadyVal)}
-              </p>
-            ` : `
-              <p class="muted" style="margin:0 0 6px;font-size:13px;">
-                Plan paces not set yet—tap Edit Details anytime to add paces or race updates.
-              </p>
-            `}
-            ${meta.notes ? `<p class="muted" style="margin:6px 0 0;font-size:13px;">${meta.notes}</p>` : ''}
-            ${meta.url ? `
-              <p style="margin:10px 0 0;font-size:13px;">
-                <a href="${meta.url}" target="_blank" rel="noopener" style="color:var(--color-terracotta);font-weight:600;">Official Event Page →</a>
-              </p>
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(25,28,26,0.08);">
+            ${renderCourseVisuals(item)}
+            ${item.notes ? `<p class="muted" style="margin:0 0 10px;">${item.notes}</p>` : ''}
+            ${!isPrimary ? `
+              <button type="button" class="btn btn-secondary edit-extra-plan-btn" data-eid="${id}" style="min-height:36px;padding:6px 12px;font-size:13px;">
+                Edit Details
+              </button>
             ` : ''}
-            ${hasStructuredPlan && resolvedAll ? `
-              <p class="muted" style="margin:10px 0 0;font-size:13px;">
-                Scheduled sessions: ${resolvedAll.length} (${resolvedAll.filter(w => w.status === 'done').length} completed)
-              </p>
-            ` : ''}
+          </div>
+        ` : ''}
+
+        ${!isPrimary ? `
+          <div style="margin-top:8px;">
+            <button type="button" class="btn btn-ghost toggle-plan-details-btn" data-eid="${id}" style="min-height:32px;padding:4px 0;font-size:13px;justify-content:flex-start;">
+              ${isOpen ? 'Hide Details ▲' : 'Show Course & Details ▼'}
+            </button>
           </div>
         ` : ''}
       </div>
@@ -433,196 +247,98 @@ const ViewsPlan = (() => {
 
   function render() {
     const st = MoveState.getState();
-    const plan = st.plan;
-    const allPlans = MoveState.getUpcomingEventPlans();
+    const activePlan = st.plan;
 
-    if (!plan && !allPlans.length) {
-      return `
-        <div class="card-ice">
-          <p class="eyebrow">Plan Overview</p>
-          <h1>No plan loaded</h1>
-          <p class="muted">Tap <strong>Setup</strong> in the top right to connect your private repo.</p>
-        </div>
-      `;
-    }
+    const defaultEvents = [
+      {
+        id: 'malta-hm-2027',
+        name: 'LifeStar Malta Half Marathon',
+        raceDate: '2027-02-28',
+        location: 'Mdina to Sliema, Malta',
+        distance: '21.1 km',
+        goalTime: 'Sub 2:05:00',
+        coursePreset: 'malta',
+        notes: 'Net downhill from Mdina bastions to the Sliema waterfront promenade. Watch early quad load on the first 6 km descent.'
+      },
+      {
+        id: 'lago-maggiore-2027',
+        name: 'Lago Maggiore Marathon',
+        raceDate: '2027-11-07',
+        location: 'Arona – Verbania, Italy',
+        distance: '42.2 km',
+        goalTime: 'Finish Strong',
+        coursePreset: 'maggiore',
+        notes: 'Fast point-to-point lakeside course along Lake Maggiore via Stresa and Baveno with gentle rolling undulations.'
+      }
+    ];
 
-    const resolvedAll = plan && Array.isArray(plan.workouts) ? plan.workouts.map(MoveState.resolveWorkout) : [];
-    const totalKm = resolvedAll.reduce((s, w) => s + (w.estimatedKm || 0), 0);
-    const doneKm = resolvedAll.reduce((s, w) => s + (w.status === 'done' ? (w.actualDistanceKm || 0) : 0), 0);
-    const leftKm = Math.max(0, totalKm - doneKm);
-    const pctKm = totalKm > 0 ? Math.min(100, Math.round((doneKm / totalKm) * 100)) : 0;
+    const extraPlans = Array.isArray(st.extraPlans) && st.extraPlans.length
+      ? st.extraPlans
+      : defaultEvents;
 
-    const totalWeeks = plan?.totalWeeks || 10;
-    const currentWeek = MoveState.getCurrentWeekNumber();
-    const completedWeeks = Math.max(0, currentWeek - 1);
-    const weeksLeft = Math.max(0, totalWeeks - completedWeeks);
-
-    const easyPace = plan?.paces?.easyMinPerKm ?? 6.0;
-    const steadyPace = plan?.paces?.steadyMinPerKm ?? 5.75;
-
-    const planCardsHtml = allPlans
-      .map(item => renderPlanCard(item, item.id === plan?.id, resolvedAll))
-      .join('');
-
-    const guideRowsHtml = PACE_AND_WORKOUT_DEFINITIONS.map(row => `
-      <div style="padding:10px 0;border-bottom:1px solid var(--border-light);">
-        <p style="margin:0 0 2px;font-weight:700;font-size:14px;">${row.term}</p>
-        <p class="muted" style="margin:0;font-size:13px;">${row.summary}</p>
-      </div>
-    `).join('');
+    const primaryCard = activePlan
+      ? renderEventCard({
+          id: activePlan.id || 'active-plan',
+          name: activePlan.name,
+          raceDate: activePlan.raceDate,
+          location: activePlan.location || 'Official Course',
+          distance: activePlan.distance || '21.1 km',
+          goalTime: activePlan.goalTime || '',
+          coursePreset: 'palm-drive',
+          notes: activePlan.notes || `${activePlan.totalWeeks}-week structured build with easy aerobic runs, threshold intervals, and progressive long runs.`
+        }, true)
+      : '';
 
     return `
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-          <p class="eyebrow" style="margin:0;">Upcoming Races & Plans (${allPlans.length})</p>
-          <button id="open-add-plan-btn" class="btn btn-primary" type="button" style="width:auto;min-height:38px;padding:6px 14px;font-size:13px;">
-            + Add Plan / Event
-          </button>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:12px;">
-          ${planCardsHtml}
-        </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;">
+        <h1 style="margin:0;">Plans & Races</h1>
+        <button id="add-plan-event-btn" type="button" class="btn btn-primary" style="min-height:36px;padding:6px 12px;font-size:13px;">
+          + Add Plan / Event
+        </button>
       </div>
 
-      ${plan ? `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-          <div class="card">
-            <p class="eyebrow">Weeks (In W${currentWeek})</p>
-            <h2>${completedWeeks} / ${totalWeeks}</h2>
-            <p class="muted">${weeksLeft} left to go</p>
-          </div>
-          <div class="card">
-            <p class="eyebrow">Distance</p>
-            <h2>${doneKm.toFixed(1)} km</h2>
-            <p class="muted">${leftKm.toFixed(1)} km left (${pctKm}%)</p>
-          </div>
-        </div>
+      ${primaryCard}
 
-        <div class="card">
-          <p class="eyebrow">Active Plan Paces (min/km)</p>
-          <p class="muted" style="font-size:13px;margin-bottom:14px;">
-            Each plan holds its own target paces; updating here adjusts distance estimates for the active plan.
-          </p>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-            <div class="field-group" style="margin-bottom:0;">
-              <label class="field-label" for="pace-easy">Easy (${MoveState.formatPaceFromMinutes(easyPace)})</label>
-              <input id="pace-easy" class="field-input" type="number" step="0.05" inputmode="decimal" value="${easyPace}" />
-            </div>
-            <div class="field-group" style="margin-bottom:0;">
-              <label class="field-label" for="pace-steady">Steady (${MoveState.formatPaceFromMinutes(steadyPace)})</label>
-              <input id="pace-steady" class="field-input" type="number" step="0.05" inputmode="decimal" value="${steadyPace}" />
-            </div>
-          </div>
-          <div class="btn-stack">
-            <button id="save-paces-btn" class="btn btn-primary" type="button">Update Target Paces</button>
-          </div>
-        </div>
-      ` : ''}
-
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <div>
-            <p class="eyebrow" style="margin-bottom:2px;">Shared Reference</p>
-            <h2 style="margin:0;font-size:17px;">Pace & Workout Definitions</h2>
-          </div>
-          <button id="toggle-pace-guide-btn" class="btn btn-secondary" type="button" style="width:auto;min-height:38px;padding:6px 14px;font-size:13px;">
-            ${showPaceGuide ? 'Hide' : 'Show'}
-          </button>
-        </div>
-        ${showPaceGuide ? `
-          <div style="margin-top:10px;">
-            ${guideRowsHtml}
-          </div>
-        ` : `
-          <p class="muted" style="font-size:13px;margin-top:8px;">
-            What Easy, Steady, Hard, Strides, Long, and Shakeout mean across your plans.
-          </p>
-        `}
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        ${extraPlans.map(ev => renderEventCard(ev, false)).join('')}
       </div>
 
-      <div class="card">
-        <p class="eyebrow">Garmin Sync & Backup</p>
-        <p class="muted" style="font-size:13px;margin-bottom:14px;">
-          Upload a Garmin CSV extract anytime—matching runs will automatically override manual logs.
-        </p>
-        <input id="garmin-csv-input" type="file" accept=".csv,text/csv" class="hidden" />
-        <div class="btn-stack" style="margin-top:0;">
-          <button id="upload-garmin-btn" class="btn btn-sage" type="button">Import Garmin CSV</button>
-          <button id="export-json-btn" class="btn btn-secondary" type="button">Export Full JSON Backup</button>
-        </div>
-        <p id="garmin-import-status" class="muted" style="font-size:13px;margin-top:10px;"></p>
+      <div class="card" style="padding:14px;">
+        <p class="eyebrow" style="margin:0 0 6px;">Reference</p>
+        <h3 style="margin:0 0 8px;">Pace & Workout Definitions</h3>
+        <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.55;color:rgba(25,28,26,0.85);">
+          <li><strong>EASY:</strong> Conversational aerobic pace (Zone 2), ~6:15–6:45/km.</li>
+          <li><strong>TEMPO / THRESHOLD:</strong> Comfortably hard sustained effort, ~5:30–5:50/km.</li>
+          <li><strong>INTERVALS:</strong> Short fast repeats (400m–1km) with easy jog recovery.</li>
+          <li><strong>LONG RUN:</strong> Endurance builder at relaxed steady effort, fueling every 40–45 min.</li>
+        </ul>
       </div>
     `;
   }
 
   function bindEvents() {
-    const allPlans = MoveState.getUpcomingEventPlans();
-
-    const addPlanBtn = document.getElementById('open-add-plan-btn');
-    if (addPlanBtn) {
-      addPlanBtn.addEventListener('click', openAddPlanSheet);
+    const addBtn = document.getElementById('add-plan-event-btn');
+    if (addBtn) {
+      addBtn.addEventListener('click', () => openAddOrEditEventSheet(null));
     }
 
-    document.querySelectorAll('.plan-toggle-btn').forEach(btn => {
+    document.querySelectorAll('.toggle-plan-details-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        const pid = btn.dataset.pid;
-        if (expandedPlanIds.has(pid)) expandedPlanIds.delete(pid);
-        else expandedPlanIds.add(pid);
+        const id = btn.dataset.eid;
+        if (expandedIds.has(id)) expandedIds.delete(id);
+        else expandedIds.add(id);
         if (window.MoveApp) window.MoveApp.renderCurrentTab();
       });
     });
 
-    document.querySelectorAll('.plan-edit-btn').forEach(btn => {
+    const st = MoveState.getState();
+    const extraPlans = Array.isArray(st.extraPlans) ? st.extraPlans : [];
+    document.querySelectorAll('.edit-extra-plan-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        const item = allPlans.find(p => p.id === btn.dataset.pid);
-        if (item) openEditEventSheet(item);
+        const found = extraPlans.find(p => (p.id || p.name) === btn.dataset.eid);
+        if (found) openAddOrEditEventSheet(found);
       });
     });
-
-    const guideBtn = document.getElementById('toggle-pace-guide-btn');
-    if (guideBtn) {
-      guideBtn.addEventListener('click', () => {
-        showPaceGuide = !showPaceGuide;
-        if (window.MoveApp) window.MoveApp.renderCurrentTab();
-      });
-    }
-
-    const savePacesBtn = document.getElementById('save-paces-btn');
-    if (savePacesBtn) {
-      savePacesBtn.addEventListener('click', async () => {
-        const easyVal = document.getElementById('pace-easy').value;
-        const steadyVal = document.getElementById('pace-steady').value;
-        savePacesBtn.textContent = 'Saving…';
-        await savePaces(easyVal, steadyVal);
-        if (window.MoveApp) window.MoveApp.renderCurrentTab();
-      });
-    }
-
-    const uploadBtn = document.getElementById('upload-garmin-btn');
-    const fileInput = document.getElementById('garmin-csv-input');
-    const statusEl = document.getElementById('garmin-import-status');
-
-    if (uploadBtn && fileInput) {
-      uploadBtn.addEventListener('click', () => fileInput.click());
-      fileInput.addEventListener('change', async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        try {
-          statusEl.textContent = 'Importing Garmin activities…';
-          const text = await file.text();
-          const count = await GarminParser.importCsvText(text);
-          statusEl.textContent = `Synced ${count} Garmin runs and updated actuals.`;
-          if (window.MoveApp) window.MoveApp.renderCurrentTab();
-        } catch (err) {
-          statusEl.textContent = err.message;
-        }
-      });
-    }
-
-    const exportBtn = document.getElementById('export-json-btn');
-    if (exportBtn) {
-      exportBtn.addEventListener('click', exportFullBackup);
-    }
   }
 
   return {
