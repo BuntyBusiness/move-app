@@ -461,7 +461,7 @@ h3 {
 .hidden {
   display: none !important;
 }
-```[cite: 6]
+
 
 Replace both `style/theme.css` and `style/layout.css` (along with the full `js/views-today.js` and `js/views-week.js` files from earlier), commit and push in GitHub Desktop, and hard-reload to see the updated look and feel.
 
