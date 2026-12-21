@@ -41,7 +41,7 @@ const ViewsToday = (() => {
         <input id="gh-token" class="field-input" type="password" value="${creds.token}" placeholder="github_pat_..." />
       </div>
       <div class="btn-stack">
-        <button id="save-creds-btn" class="btn btn-primary" type="button">Save & Sync Now</button>
+        <button id="save-creds-btn" class="btn btn-primary" type="button">Save &amp; Sync Now</button>
         <button id="close-sheet-btn" class="btn btn-ghost" type="button">Cancel</button>
       </div>
     `);
@@ -85,7 +85,7 @@ const ViewsToday = (() => {
     const defaultTime = workout.actualDuration || formatMinutesToHms(workout.minutes);
     openSheet(`
       <p class="eyebrow">Manual Check-In</p>
-      <h2>Log ${workout.type} Run</h2>
+      <h2>Log ${workout.type}</h2>
       <p class="muted" style="margin-bottom:14px;">
         Garmin uploads will automatically override manual actuals when synced.
       </p>
@@ -179,18 +179,14 @@ const ViewsToday = (() => {
       <div class="card" style="padding:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
           <span class="eyebrow" style="margin:0;">Today · ${workout.effectiveDate}</span>
-          ${`<span class="badge ${badgeClass}">${badgeText}</span>`}
+          <span class="badge ${badgeClass}">${badgeText}</span>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
           <span class="eyebrow" style="margin:0;">${workout.type}</span>
           <span class="eyebrow" style="margin:0;white-space:nowrap;">${targetSummary}</span>
         </div>
         ${workout.details ? `<p class="muted" style="margin:4px 0 0;">${workout.details}</p>` : ''}
-
-        ${workout.status === 'done' && workout.actualPace ? `
-          <p class="muted" style="margin:4px 0 0;">Avg pace: ${workout.actualPace}</p>
-        ` : ''}
-
+        ${workout.status === 'done' && workout.actualPace ? `<p class="muted" style="margin:4px 0 0;">Avg pace: ${workout.actualPace}</p>` : ''}
         <div class="icon-action-row">
           <button type="button" class="icon-action-btn ${workout.status === 'done' ? 'is-done' : ''} today-log-btn" data-wid="${workout.id}" aria-label="${workout.status === 'done' ? 'Edit log' : 'Log run'}" title="${workout.status === 'done' ? 'Edit Log' : 'Log Run'}">
             ${ICONS.log}
@@ -211,19 +207,19 @@ const ViewsToday = (() => {
 
   function renderGarminCard() {
     return `
-      <div class="card">
+      <div class="card" style="padding:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
           <div>
             <p class="eyebrow" style="margin:0 0 3px;">Garmin Sync</p>
-            <h3 style="margin:0;">Import Garmin Extract</h3>
-            <p class="muted" style="margin:2px 0 0;font-size:13px;">CSV runs override manual logs on matching dates.</p>
+            <span class="eyebrow" style="margin:0;">Import Garmin Extract</span>
+            <p class="muted" style="margin:2px 0 0;">CSV runs override manual logs on matching dates.</p>
           </div>
-          <label class="btn btn-secondary" for="garmin-csv-input" style="width:auto;flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13px;white-space:nowrap;">
+          <label class="btn btn-secondary" for="garmin-csv-input" style="width:auto;flex:0 0 auto;min-height:38px;padding:6px 12px;font-size:12px;white-space:nowrap;">
             Upload CSV
           </label>
           <input id="garmin-csv-input" type="file" accept=".csv,text/csv" class="hidden" />
         </div>
-        <p id="garmin-upload-status" class="muted hidden" style="margin-top:8px;font-size:13px;"></p>
+        <p id="garmin-upload-status" class="muted hidden" style="margin-top:8px;"></p>
       </div>
     `;
   }
@@ -235,9 +231,9 @@ const ViewsToday = (() => {
 
     if (!plan || !Array.isArray(plan.workouts)) {
       return `
-        <div class="card-ice">
+        <div class="card-ice" style="padding:14px;">
           <p class="eyebrow">Getting Started</p>
-          <h1>Connect your data repo</h1>
+          <h2 style="margin:0 0 6px;">Connect your data repo</h2>
           <p class="muted">
             Tap <strong>Setup</strong> in the top right to enter your GitHub username, <code>move-data</code> repo, and personal access token.
           </p>
@@ -257,8 +253,8 @@ const ViewsToday = (() => {
       : `
         <div class="card" style="padding:14px;">
           <span class="eyebrow" style="margin:0 0 4px;">Today · ${todayStr}</span>
-          <h3 style="margin:0 0 2px;">Rest Day</h3>
-          <p class="muted" style="margin:0;">No run scheduled today. Check Week or Plan anytime.</p>
+          <p class="eyebrow" style="margin:0;">Rest Day</p>
+          <p class="muted" style="margin:4px 0 0;">No run scheduled today. Check Week or Plan anytime.</p>
         </div>
       `;
 
@@ -293,8 +289,8 @@ const ViewsToday = (() => {
               MoveState.saveCache();
             }
             if (statusEl) statusEl.textContent = `Imported ${Array.isArray(parsed) ? parsed.length : 0} runs from ${file.name}.`;
-          } else {
-            if (statusEl) statusEl.textContent = 'GarminParser method not found; confirm js/garmin-parser.js export.';
+          } else if (statusEl) {
+            statusEl.textContent = 'GarminParser method not found; confirm js/garmin-parser.js export.';
           }
           if (window.MoveApp) window.MoveApp.renderCurrentTab();
         } catch (err) {
