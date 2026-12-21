@@ -218,8 +218,8 @@ const ViewsWeek = (() => {
           ${statusBadge}
         </div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
-          <h3 style="margin:0;">${w.type}</h3>
-          <span style="font-size:14px;font-weight:600;white-space:nowrap;">${actualOrTarget}</span>
+          <span class="eyebrow" style="margin:0;">${w.type}</span>
+          <span class="eyebrow" style="margin:0;white-space:nowrap;">${actualOrTarget}</span>
         </div>
         ${w.details ? `<p class="muted" style="margin:4px 0 0;">${w.details}</p>` : ''}
 
@@ -352,3 +352,4 @@ const ViewsWeek = (() => {
     bindEvents
   };
 })();
+```[cite: 11]
