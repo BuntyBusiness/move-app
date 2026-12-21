@@ -1,4 +1,12 @@
 const ViewsWeek = (() => {
+  const ICONS = {
+    log: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
+    edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="16 3 21 8 8 21 3 21 3 16 16 3"></polygon></svg>',
+    move: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="17 1 21 5 17 9"></polyline><line x1="3" y1="5" x2="21" y2="5"></line><polyline points="7 23 3 19 7 15"></polyline><line x1="21" y1="19" x2="3" y2="19"></line></svg>',
+    skip: '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
+    undo: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>'
+  };
+
   function parseIsoDateLocal(dateStr) {
     if (!dateStr) return null;
     const parts = dateStr.split('-').map(Number);
@@ -8,7 +16,6 @@ const ViewsWeek = (() => {
 
   function getMondayOfWeek(dateObj) {
     const d = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
-    // JS getDay(): Sun=0, Mon=1 ... Sat=6 -> offset from Monday
     const diffFromMonday = (d.getDay() + 6) % 7;
     d.setDate(d.getDate() - diffFromMonday);
     return d;
@@ -35,6 +42,15 @@ const ViewsWeek = (() => {
     if (!d) return fallbackDay || '';
     const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     return names[d.getDay()];
+  }
+
+  function daysUntil(dateStr) {
+    if (!dateStr) return null;
+    const target = parseIsoDateLocal(dateStr);
+    if (!target) return null;
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    return Math.max(0, Math.round((target - now) / 86400000));
   }
 
   function openEditPlanWorkoutSheet(workout) {
@@ -115,30 +131,78 @@ const ViewsWeek = (() => {
     });
   }
 
-  function renderWeekStrip(totalWeeks, currentWeek, selectedWeek) {
+  function renderPlanProgressHero(plan, resolvedAll, totalWeeks, currentWeek, selectedWeek) {
+    const nonRace = resolvedAll.filter(w => w.type !== 'RACE');
+    const completed = nonRace.filter(w => w.status === 'done');
+    const totalPlannedKm = nonRace.reduce((sum, w) => sum + (w.estimatedKm || 0), 0);
+    const doneKm = completed.reduce((sum, w) => sum + (w.actualDistanceKm || 0), 0);
+    const pctKm = totalPlannedKm > 0 ? Math.min(100, Math.round((doneKm / totalPlannedKm) * 100)) : 0;
+    const daysLeft = daysUntil(plan.raceDate);
+    const subtitleParts = [];
+    if (plan.goalTime) subtitleParts.push(`Target ${plan.goalTime}`);
+    if (plan.location) subtitleParts.push(plan.location);
+    if (!subtitleParts.length) subtitleParts.push(`Week ${selectedWeek} of ${totalWeeks}`);
+
     const segments = [];
+    const pills = [];
     for (let w = 1; w <= totalWeeks; w++) {
       let stateClass = 'is-future';
       if (w < currentWeek) stateClass = 'is-done';
       else if (w === currentWeek) stateClass = 'is-active';
-
       const selectedClass = w === selectedWeek ? 'is-selected' : '';
+
       segments.push(`
-        <button
-          type="button"
-          class="week-seg ${stateClass} ${selectedClass}"
-          data-week="${w}"
-          aria-label="Week ${w}"
-        >
+        <button type="button" class="week-seg ${stateClass} ${selectedClass}" data-week="${w}" aria-label="Week ${w}">
           <span class="week-seg-line"></span>
-          <span class="week-seg-label">${w}</span>
+          <span class="week-seg-label">W${w}</span>
+        </button>
+      `);
+
+      const weekHasDone = resolvedAll.some(x => x.week === w && x.status === 'done');
+      pills.push(`
+        <button type="button" class="week-pill-btn ${weekHasDone ? 'is-done' : ''} ${selectedClass}" data-week="${w}">
+          <span>W${w}</span>
+          <span class="week-pill-dot"></span>
         </button>
       `);
     }
 
     return `
-      <div class="card week-strip" role="group" aria-label="Weeks progress">
-        ${segments.join('')}
+      <div class="week-hero-card">
+        <div class="week-hero-top">
+          <div class="week-hero-header">
+            <div>
+              <h1 class="week-hero-title">${plan.name}</h1>
+              <p class="week-hero-sub">${subtitleParts.join(' · ')}</p>
+            </div>
+            ${daysLeft !== null ? `
+              <div class="week-countdown">
+                <div class="week-countdown-num">${daysLeft}</div>
+                <div class="week-countdown-label">Days to go</div>
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="week-hero-bar" role="progressbar" aria-valuenow="${pctKm}" aria-valuemin="0" aria-valuemax="100">
+            <div class="week-hero-bar-fill" style="width:${pctKm}%;"></div>
+          </div>
+
+          <div class="week-hero-stats">
+            <span>${doneKm.toFixed(1)} km done</span>
+            <span>${pctKm}% complete</span>
+            <span>${completed.length} / ${nonRace.length} sessions</span>
+          </div>
+        </div>
+
+        <div class="week-hero-volume">
+          <p class="week-volume-title">Weekly Volume</p>
+          <div class="week-strip" role="group" aria-label="Weeks progress">
+            ${segments.join('')}
+          </div>
+          <div class="week-pill-strip" aria-label="Select week">
+            ${pills.join('')}
+          </div>
+        </div>
       </div>
     `;
   }
@@ -153,7 +217,7 @@ const ViewsWeek = (() => {
           : '<span class="badge badge-ice">Planned</span>';
 
     const movedNote = w.log?.status === 'moved' && w.log?.movedToDate
-      ? `<span class="muted" style="font-size:12px;"> · Moved to ${w.log.movedToDate}</span>`
+      ? `<span class="muted" style="font-size:12px;"> · Moved</span>`
       : '';
 
     const dayLabel = getDayNameMonToSun(w.effectiveDate, w.day);
@@ -170,22 +234,28 @@ const ViewsWeek = (() => {
           <span class="eyebrow" style="margin:0;">${dayLabel} · ${w.effectiveDate}${movedNote}</span>
           ${statusBadge}
         </div>
-        <h3 style="margin:0 0 2px;">${w.type}</h3>
-        <p style="margin:0 0 4px;font-size:14px;font-weight:500;">${actualOrTarget}</p>
-        ${w.details ? `<p class="muted" style="margin:0 0 10px;">${w.details}</p>` : '<div style="height:8px;"></div>'}
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
+          <h3 style="margin:0;">${w.type}</h3>
+          <span style="font-size:14px;font-weight:600;white-space:nowrap;">${actualOrTarget}</span>
+        </div>
+        ${w.details ? `<p class="muted" style="margin:4px 0 0;">${w.details}</p>` : ''}
 
-        <div class="btn-row" style="flex-wrap:wrap;">
-          <button type="button" class="btn btn-secondary week-log-btn" data-wid="${w.id}" style="min-height:36px;padding:6px 10px;font-size:12px;">
-            ${w.status === 'done' ? 'Edit Log' : 'Log Run'}
+        <div class="icon-action-row">
+          <button type="button" class="icon-action-btn ${w.status === 'done' ? 'is-done' : ''} week-log-btn" data-wid="${w.id}" aria-label="${w.status === 'done' ? 'Edit log' : 'Log run'}" title="${w.status === 'done' ? 'Edit Log' : 'Log Run'}">
+            ${ICONS.log}
+            <span>Log</span>
           </button>
-          <button type="button" class="btn btn-secondary week-edit-plan-btn" data-wid="${w.id}" style="min-height:36px;padding:6px 10px;font-size:12px;">
-            Edit Plan
+          <button type="button" class="icon-action-btn week-edit-plan-btn" data-wid="${w.id}" aria-label="Edit planned workout" title="Edit">
+            ${ICONS.edit}
+            <span>Edit</span>
           </button>
-          <button type="button" class="btn btn-secondary week-move-btn" data-wid="${w.id}" style="min-height:36px;padding:6px 10px;font-size:12px;">
-            Move
+          <button type="button" class="icon-action-btn week-move-btn" data-wid="${w.id}" aria-label="Move day" title="Move">
+            ${ICONS.move}
+            <span>Move</span>
           </button>
-          <button type="button" class="btn btn-secondary week-skip-btn" data-wid="${w.id}" style="min-height:36px;padding:6px 10px;font-size:12px;">
-            ${w.status === 'skipped' ? 'Undo Skip' : 'Skip'}
+          <button type="button" class="icon-action-btn ${w.status === 'skipped' ? 'is-skipped' : ''} week-skip-btn" data-wid="${w.id}" aria-label="${w.status === 'skipped' ? 'Undo skip' : 'Skip run'}" title="${w.status === 'skipped' ? 'Undo' : 'Skip'}">
+            ${w.status === 'skipped' ? ICONS.undo : ICONS.skip}
+            <span>${w.status === 'skipped' ? 'Undo' : 'Skip'}</span>
           </button>
         </div>
       </div>
@@ -225,13 +295,11 @@ const ViewsWeek = (() => {
     const weekDoneKm = weekWorkouts.reduce((sum, w) => sum + (w.status === 'done' ? (w.actualDistanceKm || 0) : 0), 0);
 
     return `
-      ${renderWeekStrip(totalWeeks, currentWeek, selectedWeek)}
+      ${renderPlanProgressHero(plan, resolvedAll, totalWeeks, currentWeek, selectedWeek)}
 
-      <div class="card" style="padding:14px;">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;">
-          <h2 style="margin:0;">Week ${selectedWeek} of ${totalWeeks}</h2>
-          <span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>
-        </div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;padding:0 2px;">
+        <h2 style="margin:0;">Week ${selectedWeek}</h2>
+        <span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;">
@@ -243,7 +311,7 @@ const ViewsWeek = (() => {
   }
 
   function bindEvents() {
-    document.querySelectorAll('.week-seg').forEach(btn => {
+    document.querySelectorAll('.week-seg, .week-pill-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const wk = parseInt(btn.dataset.week, 10);
         if (!Number.isFinite(wk)) return;

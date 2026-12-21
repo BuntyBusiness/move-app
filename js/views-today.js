@@ -173,13 +173,13 @@ const ViewsToday = (() => {
           <span class="badge ${badgeClass}">${badgeText}</span>
         </div>
 
-        <p style="font-size:15px;font-weight:500;margin:0 0 6px;">${targetSummary}</p>
+        <p style="font-size:16px;font-weight:600;margin:0 0 6px;">${targetSummary}</p>
         ${workout.details ? `<p class="muted" style="margin:0;">${workout.details}</p>` : ''}
 
         ${workout.status === 'done' ? `
           <div class="card" style="margin-top:12px;padding:12px;background:var(--color-white);">
             <p class="eyebrow" style="margin-bottom:4px;">Recorded Actual</p>
-            <p style="margin:0;font-size:14px;font-weight:600;">
+            <p style="margin:0;font-size:15px;font-weight:600;">
               ${workout.actualDistanceKm ?? '—'} km
               ${workout.actualDuration ? `· ${workout.actualDuration}` : ''}
               ${workout.actualPace ? `· ${workout.actualPace}` : ''}
@@ -222,13 +222,6 @@ const ViewsToday = (() => {
 
     const resolvedAll = plan.workouts.map(MoveState.resolveWorkout);
     const todayWorkouts = resolvedAll.filter(w => w.effectiveDate === todayStr);
-    const currentWeekNum = MoveState.getCurrentWeekNumber();
-
-    const nonRaceWorkouts = resolvedAll.filter(w => w.type !== 'RACE');
-    const completedWorkouts = nonRaceWorkouts.filter(w => w.status === 'done');
-    const totalPlannedKm = nonRaceWorkouts.reduce((sum, w) => sum + (w.estimatedKm || 0), 0);
-    const doneKm = completedWorkouts.reduce((sum, w) => sum + (w.actualDistanceKm || 0), 0);
-    const pctKm = totalPlannedKm > 0 ? Math.min(100, Math.round((doneKm / totalPlannedKm) * 100)) : 0;
 
     const heroHtml = todayWorkouts.length > 0
       ? todayWorkouts.map(w => renderTodayActivityCard(w, plan.totalWeeks)).join('')
@@ -243,15 +236,18 @@ const ViewsToday = (() => {
       ${heroHtml}
 
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">
-          <p class="eyebrow" style="margin:0;">${plan.name}</p>
-          <span class="muted">Week ${currentWeekNum}/${plan.totalWeeks}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <p class="eyebrow" style="margin:0 0 3px;">Garmin Sync</p>
+            <h3 style="margin:0;">Import Garmin Extract</h3>
+            <p class="muted" style="margin:2px 0 0;font-size:13px;">CSV runs override manual logs on matching dates.</p>
+          </div>
+          <label class="btn btn-secondary" for="garmin-csv-input" style="width:auto;flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13px;white-space:nowrap;">
+            Upload CSV
+          </label>
+          <input id="garmin-csv-input" type="file" accept=".csv,text/csv" class="hidden" />
         </div>
-        <h2>${doneKm.toFixed(1)} / ${totalPlannedKm.toFixed(1)} km</h2>
-        <p class="muted">${completedWorkouts.length} of ${nonRaceWorkouts.length} training runs logged</p>
-        <div class="progress-track">
-          <div class="progress-fill" style="width:${pctKm}%;"></div>
-        </div>
+        <p id="garmin-upload-status" class="muted hidden" style="margin-top:8px;font-size:13px;"></p>
       </div>
     `;
   }
@@ -259,6 +255,39 @@ const ViewsToday = (() => {
   function bindEvents() {
     const setupCta = document.getElementById('open-setup-cta');
     if (setupCta) setupCta.addEventListener('click', openTokenSheet);
+
+    const csvInput = document.getElementById('garmin-csv-input');
+    const statusEl = document.getElementById('garmin-upload-status');
+    if (csvInput) {
+      csvInput.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (statusEl) {
+          statusEl.classList.remove('hidden');
+          statusEl.textContent = 'Reading Garmin CSV…';
+        }
+        try {
+          const text = await file.text();
+          if (typeof GarminParser !== 'undefined' && typeof GarminParser.parseCsv === 'function') {
+            const parsed = GarminParser.parseCsv(text);
+            if (typeof MoveState.importGarminActivities === 'function') {
+              await MoveState.importGarminActivities(parsed);
+            } else {
+              const st = MoveState.getState();
+              st.garminActivities = parsed;
+              MoveState.saveCache();
+            }
+            if (statusEl) statusEl.textContent = `Imported ${Array.isArray(parsed) ? parsed.length : 0} runs from ${file.name}.`;
+          } else {
+            if (statusEl) statusEl.textContent = 'GarminParser not found. Please check js/garmin-parser.js.';
+          }
+          if (window.MoveApp) window.MoveApp.renderCurrentTab();
+        } catch (err) {
+          console.error('Garmin CSV import failed:', err);
+          if (statusEl) statusEl.textContent = `Upload failed: ${err.message}`;
+        }
+      });
+    }
 
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
