@@ -353,3 +353,5 @@ const ViewsWeek = (() => {
   };
 })();
 ```[cite: 11]
+
+2. Push, then hard-reload and check Web Inspector: `SyntaxError: Unexpected EOF` should disappear and **Week** should render.
