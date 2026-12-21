@@ -45,7 +45,6 @@ const ViewsWeek = (() => {
   }
 
   function daysUntil(dateStr) {
-    if (!dateStr) return null;
     const target = parseIsoDateLocal(dateStr);
     if (!target) return null;
     const now = new Date();
@@ -114,7 +113,7 @@ const ViewsWeek = (() => {
       }
 
       if (workout.log?.status === 'moved' && nextDate !== workout.effectiveDate) {
-        await MoveState.saveWorkoutLog(workout, {
+        await MoveState.saveWorkoutLog({ ...workout, date: nextDate }, {
           status: 'moved',
           movedToDate: nextDate
         });

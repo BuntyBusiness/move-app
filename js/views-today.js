@@ -200,6 +200,25 @@ const ViewsToday = (() => {
     `;
   }
 
+  function renderGarminCard() {
+    return `
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <p class="eyebrow" style="margin:0 0 3px;">Garmin Sync</p>
+            <h3 style="margin:0;">Import Garmin Extract</h3>
+            <p class="muted" style="margin:2px 0 0;font-size:13px;">CSV runs override manual logs on matching dates.</p>
+          </div>
+          <label class="btn btn-secondary" for="garmin-csv-input" style="width:auto;flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13px;white-space:nowrap;">
+            Upload CSV
+          </label>
+          <input id="garmin-csv-input" type="file" accept=".csv,text/csv" class="hidden" />
+        </div>
+        <p id="garmin-upload-status" class="muted hidden" style="margin-top:8px;font-size:13px;"></p>
+      </div>
+    `;
+  }
+
   function render() {
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
@@ -217,6 +236,7 @@ const ViewsToday = (() => {
             <button id="open-setup-cta" class="btn btn-primary" type="button">Connect move-data</button>
           </div>
         </div>
+        ${renderGarminCard()}
       `;
     }
 
@@ -232,24 +252,7 @@ const ViewsToday = (() => {
         </div>
       `;
 
-    return `
-      ${heroHtml}
-
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-          <div>
-            <p class="eyebrow" style="margin:0 0 3px;">Garmin Sync</p>
-            <h3 style="margin:0;">Import Garmin Extract</h3>
-            <p class="muted" style="margin:2px 0 0;font-size:13px;">CSV runs override manual logs on matching dates.</p>
-          </div>
-          <label class="btn btn-secondary" for="garmin-csv-input" style="width:auto;flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13px;white-space:nowrap;">
-            Upload CSV
-          </label>
-          <input id="garmin-csv-input" type="file" accept=".csv,text/csv" class="hidden" />
-        </div>
-        <p id="garmin-upload-status" class="muted hidden" style="margin-top:8px;font-size:13px;"></p>
-      </div>
-    `;
+    return `${heroHtml}${renderGarminCard()}`;
   }
 
   function bindEvents() {
@@ -268,8 +271,10 @@ const ViewsToday = (() => {
         }
         try {
           const text = await file.text();
-          if (typeof GarminParser !== 'undefined' && typeof GarminParser.parseCsv === 'function') {
-            const parsed = GarminParser.parseCsv(text);
+          const parser = typeof GarminParser !== 'undefined' ? GarminParser : null;
+          const parseFn = parser && (typeof parser.parseCsv === 'function' ? parser.parseCsv : parser.parse);
+          if (typeof parseFn === 'function') {
+            const parsed = parseFn.call(parser, text);
             if (typeof MoveState.importGarminActivities === 'function') {
               await MoveState.importGarminActivities(parsed);
             } else {
@@ -279,12 +284,14 @@ const ViewsToday = (() => {
             }
             if (statusEl) statusEl.textContent = `Imported ${Array.isArray(parsed) ? parsed.length : 0} runs from ${file.name}.`;
           } else {
-            if (statusEl) statusEl.textContent = 'GarminParser not found. Please check js/garmin-parser.js.';
+            if (statusEl) statusEl.textContent = 'GarminParser method not found; confirm js/garmin-parser.js export.';
           }
           if (window.MoveApp) window.MoveApp.renderCurrentTab();
         } catch (err) {
           console.error('Garmin CSV import failed:', err);
           if (statusEl) statusEl.textContent = `Upload failed: ${err.message}`;
+        } finally {
+          e.target.value = '';
         }
       });
     }

@@ -118,9 +118,16 @@ const ViewsPlan = (() => {
     `;
   }
 
-  function daysUntil(dateStr) {
+  function parseIsoDateLocal(dateStr) {
     if (!dateStr) return null;
-    const target = new Date(`${dateStr}T00:00:00`);
+    const parts = dateStr.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+
+  function daysUntil(dateStr) {
+    const target = parseIsoDateLocal(dateStr);
+    if (!target) return null;
     const now = new Date();
     now.setHours(0, 0, 0, 0);
     return Math.round((target - now) / 86400000);
