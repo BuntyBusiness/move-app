@@ -152,6 +152,24 @@ const MoveState = (() => {
     return workouts;
   }
 
+  async function saveExtraPlans(plansList) {
+    const st = getState();
+    const normalized = Array.isArray(plansList) ? plansList : [];
+    st.extraPlans = normalized;
+    saveCache();
+
+    if (GitHubSync.getCreds()?.token) {
+      const updated = await GitHubSync.patchWithRetry(
+        EXTRA_PLANS_PATH,
+        () => ({ plans: normalized }),
+        'Save extra plans/events'
+      );
+      st.extraPlans = Array.isArray(updated?.plans) ? updated.plans : normalized;
+      st.lastSyncedAt = new Date().toISOString();
+      saveCache();
+    }
+  }
+
   async function saveExtraPlan(planObj) {
     const st = getState();
     const list = Array.isArray(st.extraPlans) ? [...st.extraPlans] : [];
@@ -161,25 +179,97 @@ const MoveState = (() => {
     } else {
       list.push(planObj);
     }
-    st.extraPlans = list;
+    await saveExtraPlans(list);
+  }
+
+  async function savePlanMeta(planMeta) {
+    const st = getState();
+    const nextPlan = { ...(st.plan || {}), ...(planMeta || {}) };
+    st.plan = nextPlan;
     saveCache();
 
     if (GitHubSync.getCreds()?.token) {
       const updated = await GitHubSync.patchWithRetry(
-        EXTRA_PLANS_PATH,
-        (fresh) => {
-          const baseList = Array.isArray(fresh?.plans) ? [...fresh.plans] : [];
-          const fIdx = baseList.findIndex(p => p.id === planObj.id);
-          if (fIdx >= 0) {
-            baseList[fIdx] = { ...baseList[fIdx], ...planObj };
-          } else {
-            baseList.push(planObj);
-          }
-          return { plans: baseList };
-        },
-        `Save plan/event ${planObj.id}`
+        PLAN_PATH,
+        (fresh) => ({
+          ...(fresh || {}),
+          ...nextPlan,
+          workouts: Array.isArray(nextPlan.workouts)
+            ? nextPlan.workouts
+            : (Array.isArray(fresh?.workouts) ? fresh.workouts : [])
+        }),
+        `Update plan metadata (${nextPlan.id || nextPlan.name || 'active'})`
       );
-      st.extraPlans = updated.plans || list;
+      st.plan = updated || nextPlan;
+      st.lastSyncedAt = new Date().toISOString();
+      saveCache();
+    }
+  }
+
+  async function savePlanWorkouts(workouts) {
+    const st = getState();
+    const nextWorkouts = Array.isArray(workouts) ? workouts : [];
+    if (st.plan) {
+      st.plan = { ...st.plan, workouts: nextWorkouts };
+    }
+    saveCache();
+
+    if (GitHubSync.getCreds()?.token) {
+      const updated = await GitHubSync.patchWithRetry(
+        PLAN_PATH,
+        (fresh) => ({
+          ...(fresh || st.plan || {}),
+          workouts: nextWorkouts
+        }),
+        'Update planned workouts'
+      );
+      st.plan = updated || st.plan;
+      st.lastSyncedAt = new Date().toISOString();
+      saveCache();
+    }
+  }
+
+  async function importGarminActivities(activities) {
+    const incoming = Array.isArray(activities) ? activities : [];
+    const st = getState();
+    const existing = Array.isArray(st.garminActivities) ? [...st.garminActivities] : [];
+
+    incoming.forEach(item => {
+      if (!item || !item.date) return;
+      const idx = existing.findIndex(g =>
+        (item.id && g.id === item.id) ||
+        (g.date === item.date && (g.title || '') === (item.title || ''))
+      );
+      if (idx >= 0) existing[idx] = { ...existing[idx], ...item };
+      else existing.push(item);
+    });
+
+    existing.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    st.garminActivities = existing;
+    saveCache();
+
+    if (GitHubSync.getCreds()?.token) {
+      const updated = await GitHubSync.patchWithRetry(
+        GARMIN_PATH,
+        (fresh) => {
+          const base = Array.isArray(fresh?.activities) ? [...fresh.activities] : [];
+          incoming.forEach(item => {
+            if (!item || !item.date) return;
+            const idx = base.findIndex(g =>
+              (item.id && g.id === item.id) ||
+              (g.date === item.date && (g.title || '') === (item.title || ''))
+            );
+            if (idx >= 0) base[idx] = { ...base[idx], ...item };
+            else base.push(item);
+          });
+          base.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+          return { ...(fresh || {}), activities: base };
+        },
+        `Import ${incoming.length} Garmin activities`
+      );
+      if (updated && Array.isArray(updated.activities)) {
+        st.garminActivities = updated.activities;
+      }
       st.lastSyncedAt = new Date().toISOString();
       saveCache();
     }
@@ -404,6 +494,10 @@ const MoveState = (() => {
     getUpcomingEventPlans,
     buildGeneratedWorkouts,
     saveExtraPlan,
+    saveExtraPlans,
+    savePlanMeta,
+    savePlanWorkouts,
+    importGarminActivities,
     saveCache,
     estimateDistanceKm,
     formatPaceFromMinutes,
