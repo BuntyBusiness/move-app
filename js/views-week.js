@@ -144,7 +144,6 @@ const ViewsWeek = (() => {
     if (!subtitleParts.length) subtitleParts.push(`Week ${selectedWeek} of ${totalWeeks}`);
 
     const segments = [];
-    const pills = [];
     for (let w = 1; w <= totalWeeks; w++) {
       let stateClass = 'is-future';
       if (w < currentWeek) stateClass = 'is-done';
@@ -155,14 +154,6 @@ const ViewsWeek = (() => {
         <button type="button" class="week-seg ${stateClass} ${selectedClass}" data-week="${w}" aria-label="Week ${w}">
           <span class="week-seg-line"></span>
           <span class="week-seg-label">W${w}</span>
-        </button>
-      `);
-
-      const weekHasDone = resolvedAll.some(x => x.week === w && x.status === 'done');
-      pills.push(`
-        <button type="button" class="week-pill-btn ${weekHasDone ? 'is-done' : ''} ${selectedClass}" data-week="${w}">
-          <span>W${w}</span>
-          <span class="week-pill-dot"></span>
         </button>
       `);
     }
@@ -199,9 +190,6 @@ const ViewsWeek = (() => {
           <div class="week-strip" role="group" aria-label="Weeks progress">
             ${segments.join('')}
           </div>
-          <div class="week-pill-strip" aria-label="Select week">
-            ${pills.join('')}
-          </div>
         </div>
       </div>
     `;
@@ -216,10 +204,6 @@ const ViewsWeek = (() => {
           ? '<span class="badge badge-terra">Not Run</span>'
           : '<span class="badge badge-ice">Planned</span>';
 
-    const movedNote = w.log?.status === 'moved' && w.log?.movedToDate
-      ? `<span class="muted" style="font-size:12px;"> · Moved</span>`
-      : '';
-
     const dayLabel = getDayNameMonToSun(w.effectiveDate, w.day);
 
     const actualOrTarget = w.status === 'done'
@@ -231,7 +215,7 @@ const ViewsWeek = (() => {
     return `
       <div class="card" style="padding:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-          <span class="eyebrow" style="margin:0;">${dayLabel} · ${w.effectiveDate}${movedNote}</span>
+          <span class="eyebrow" style="margin:0;">${dayLabel} · ${w.effectiveDate}</span>
           ${statusBadge}
         </div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
@@ -311,7 +295,7 @@ const ViewsWeek = (() => {
   }
 
   function bindEvents() {
-    document.querySelectorAll('.week-seg, .week-pill-btn').forEach(btn => {
+    document.querySelectorAll('.week-seg').forEach(btn => {
       btn.addEventListener('click', () => {
         const wk = parseInt(btn.dataset.week, 10);
         if (!Number.isFinite(wk)) return;

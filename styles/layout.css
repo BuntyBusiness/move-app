@@ -292,55 +292,6 @@ h3 {
   line-height: 1;
 }
 
-.week-pill-strip {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-top: 10px;
-  scrollbar-width: none;
-}
-
-.week-pill-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.week-pill-btn {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 4px 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-light);
-  background: var(--color-white);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.week-pill-btn.is-selected {
-  background: var(--color-terracotta);
-  border-color: var(--color-terracotta);
-  color: var(--color-white);
-}
-
-.week-pill-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--color-terracotta-soft);
-}
-
-.week-pill-btn.is-done .week-pill-dot {
-  background: var(--color-sage);
-}
-
-.week-pill-btn.is-selected .week-pill-dot {
-  background: var(--color-sage);
-}
-
 /* Compact Sharp SVG Icon Buttons for Week Day Cards */
 .icon-action-row {
   display: flex;
