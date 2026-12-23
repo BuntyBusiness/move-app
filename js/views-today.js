@@ -120,7 +120,7 @@ const ViewsToday = (() => {
     });
   }
 
-  let garminMessage = null; // survives the re-render after an import
+  let notice = null; // short message that survives a re-render
 
   // Accepts 35, 35.5, 35:00 (min:sec) or 1:05:00
   function parseDuration(raw) {
@@ -136,7 +136,7 @@ const ViewsToday = (() => {
       '<p class="eyebrow">' + (activity ? 'Edit Activity' : 'Add Activity') + '</p>' +
       '<h2>Run</h2>' +
       '<div class="field-group"><label class="field-label" for="act-date">Date</label>' +
-      '<input id="act-date" class="field-input" type="date" max="' + todayStr + '" value="' + esc(activity?.date || todayStr) + '" /></div>' +
+      '<input id="act-date" class="field-input" type="date" value="' + esc(activity?.date || todayStr) + '" /></div>' +
       '<div class="field-group"><label class="field-label" for="act-time">Time (minutes, or h:mm:ss)</label>' +
       '<input id="act-time" class="field-input" type="text" placeholder="35 or 1:05:00" value="' + esc(activity?.duration || '') + '" /></div>' +
       '<div class="field-group"><label class="field-label" for="act-dist">Distance in km (optional)</label>' +
@@ -158,7 +158,6 @@ const ViewsToday = (() => {
 
       let error = '';
       if (!date) error = 'Choose a date.';
-      else if (date > todayStr) error = 'The date cannot be in the future.';
       else if (!duration) error = 'Enter the time, for example 35 or 1:05:00.';
       else if (dist !== null && !(dist > 0)) error = 'Distance must be a number, or left empty.';
       if (error) {
@@ -170,6 +169,8 @@ const ViewsToday = (() => {
 
       const patch = { date, duration, distanceKm: dist, note };
       if (activity) patch.id = activity.id;
+      // A run for another day is not listed on Today, so say where it went
+      if (date !== todayStr) notice = { text: 'Run saved for ' + date + '. See the Week tab.', at: Date.now() };
       await saveAndRefresh(patch);
     });
   }
@@ -189,7 +190,9 @@ const ViewsToday = (() => {
       '<div class="card" style="padding:14px;">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
       '<span class="eyebrow" style="margin:0;">' + esc(label) + '</span>' +
-      '<span class="badge badge-sage">Added</span></div>' +
+      (activity.date > MoveState.getTodayStr()
+        ? '<span class="badge badge-ice">Planned</span></div>'
+        : '<span class="badge badge-sage">Added</span></div>') +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
       '<span class="eyebrow" style="margin:0;">' + esc(activity.type) + '</span>' +
       '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(summary) + '</span></div>' +
@@ -247,7 +250,7 @@ const ViewsToday = (() => {
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
     const plan = st.plan;
-    const message = garminMessage && Date.now() - garminMessage.at < 15000 ? garminMessage.text : '';
+    const message = notice && Date.now() - notice.at < 15000 ? notice.text : '';
     const actionRow =
       '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
       '<button id="add-activity-btn" type="button" class="btn btn-primary btn-compact-add">+ Add</button>' +
@@ -297,7 +300,7 @@ const ViewsToday = (() => {
             MoveState.getState().garminActivities = parsed;
             MoveState.saveCache();
           }
-          garminMessage = { text: 'Imported ' + (Array.isArray(parsed) ? parsed.length : 0) + ' runs.', at: Date.now() };
+          notice = { text: 'Imported ' + (Array.isArray(parsed) ? parsed.length : 0) + ' runs.', at: Date.now() };
         }
         if (window.MoveApp) window.MoveApp.renderCurrentTab();
       } catch (err) {
