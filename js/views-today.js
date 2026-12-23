@@ -130,48 +130,102 @@ const ViewsToday = (() => {
     return out && out !== '00:00:00' ? out : null;
   }
 
+  function field(id, label, value, attrs) {
+    return '<div class="field-group"><label class="field-label" for="' + id + '">' + label + '</label>' +
+      '<input id="' + id + '" class="field-input" ' + attrs + ' value="' + esc(value) + '" /></div>';
+  }
+
+  function sheetButtons(saveLabel, extra) {
+    return '<p id="act-error" class="muted hidden" role="alert"></p>' +
+      '<div class="btn-stack"><button id="confirm-act-btn" class="btn btn-sage" type="button">' + saveLabel + '</button>' +
+      (extra || '') +
+      '<button id="cancel-act-btn" class="btn btn-ghost" type="button">Cancel</button></div>';
+  }
+
+  function showError(message) {
+    const el = document.getElementById('act-error');
+    el.textContent = message;
+    el.classList.remove('hidden');
+  }
+
+  function timeAndDistanceFields(activity) {
+    return field('act-time', 'Time (minutes, or h:mm:ss)', activity?.duration || '', 'type="text" placeholder="35 or 1:05:00"') +
+      field('act-dist', 'Distance in km (optional)', activity?.distanceKm ?? '', 'type="text" inputmode="decimal"');
+  }
+
+  // Returns null (and shows why) if the time or distance cannot be read
+  function readTimeAndDistance() {
+    const duration = parseDuration(document.getElementById('act-time').value);
+    const distRaw = document.getElementById('act-dist').value.trim().replace(',', '.');
+    const distanceKm = distRaw ? Number(distRaw) : null;
+    if (!duration) showError('Enter the time, for example 35 or 1:05:00.');
+    else if (distanceKm !== null && !(distanceKm > 0)) showError('Distance must be a number, or left empty.');
+    else return { duration, distanceKm };
+    return null;
+  }
+
+  // Add (no activity given) or edit the details of an added run
   function openActivitySheet(activity) {
     const todayStr = MoveState.getTodayStr();
     openSheet(
       '<p class="eyebrow">' + (activity ? 'Edit Activity' : 'Add Activity') + '</p>' +
       '<h2>Run</h2>' +
-      '<div class="field-group"><label class="field-label" for="act-date">Date</label>' +
-      '<input id="act-date" class="field-input" type="date" value="' + esc(activity?.date || todayStr) + '" /></div>' +
-      '<div class="field-group"><label class="field-label" for="act-time">Time (minutes, or h:mm:ss)</label>' +
-      '<input id="act-time" class="field-input" type="text" placeholder="35 or 1:05:00" value="' + esc(activity?.duration || '') + '" /></div>' +
-      '<div class="field-group"><label class="field-label" for="act-dist">Distance in km (optional)</label>' +
-      '<input id="act-dist" class="field-input" type="text" inputmode="decimal" value="' + esc(activity?.distanceKm ?? '') + '" /></div>' +
-      '<div class="field-group"><label class="field-label" for="act-note">Note (optional)</label>' +
-      '<input id="act-note" class="field-input" type="text" value="' + esc(activity?.note || '') + '" /></div>' +
-      '<p id="act-error" class="muted hidden" role="alert"></p>' +
-      '<div class="btn-stack"><button id="confirm-act-btn" class="btn btn-sage" type="button">Save Run</button>' +
-      '<button id="cancel-act-btn" class="btn btn-ghost" type="button">Cancel</button></div>'
+      field('act-date', 'Date', activity?.date || todayStr, 'type="date"') +
+      timeAndDistanceFields(activity) +
+      field('act-note', 'Note (optional)', activity?.note || '', 'type="text"') +
+      sheetButtons('Save Run', activity ? '<button id="delete-act-btn" class="btn btn-secondary" type="button">Delete Run</button>' : '')
+    );
+
+    document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
+    document.getElementById('delete-act-btn')?.addEventListener('click', () => {
+      if (window.confirm('Delete this run?')) saveAndRefresh({ id: activity.id, deleted: true });
+    });
+    document.getElementById('confirm-act-btn').addEventListener('click', async () => {
+      const date = document.getElementById('act-date').value;
+      if (!date) return showError('Choose a date.');
+      const values = readTimeAndDistance();
+      if (!values) return;
+
+      const patch = { date, ...values, note: document.getElementById('act-note').value.trim() };
+      if (activity) patch.id = activity.id;
+      // A back-dated new run has happened; today's and future ones wait for Log
+      else patch.status = date < todayStr ? 'done' : 'planned';
+      await saveAndRefresh(patch);
+    });
+  }
+
+  function openActivityLogSheet(activity) {
+    openSheet(
+      '<p class="eyebrow">Manual Check-In</p>' +
+      '<h2>Log Run</h2>' +
+      timeAndDistanceFields(activity) +
+      field('act-pace', 'Avg Pace (optional)', activity.pace || '', 'type="text"') +
+      sheetButtons('Save Run as Done')
+    );
+
+    document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
+    document.getElementById('confirm-act-btn').addEventListener('click', async () => {
+      const values = readTimeAndDistance();
+      if (!values) return;
+      const pace = document.getElementById('act-pace').value.trim();
+      await saveAndRefresh({ id: activity.id, ...values, pace: pace || null, status: 'done' });
+    });
+  }
+
+  function openActivityMoveSheet(activity) {
+    openSheet(
+      '<p class="eyebrow">Reschedule Run</p>' +
+      '<h2>Move Run</h2>' +
+      field('act-date', 'New Date', activity.date, 'type="date"') +
+      sheetButtons('Move Run')
     );
 
     document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
     document.getElementById('confirm-act-btn').addEventListener('click', async () => {
       const date = document.getElementById('act-date').value;
-      const duration = parseDuration(document.getElementById('act-time').value);
-      const distRaw = document.getElementById('act-dist').value.trim().replace(',', '.');
-      const dist = distRaw ? Number(distRaw) : null;
-      const note = document.getElementById('act-note').value.trim();
-
-      let error = '';
-      if (!date) error = 'Choose a date.';
-      else if (!duration) error = 'Enter the time, for example 35 or 1:05:00.';
-      else if (dist !== null && !(dist > 0)) error = 'Distance must be a number, or left empty.';
-      if (error) {
-        const el = document.getElementById('act-error');
-        el.textContent = error;
-        el.classList.remove('hidden');
-        return;
-      }
-
-      const patch = { date, duration, distanceKm: dist, note };
-      if (activity) patch.id = activity.id;
-      // A run for another day is not listed on Today, so say where it went
-      if (date !== todayStr) notice = { text: 'Run saved for ' + date + '. See the Week tab.', at: Date.now() };
-      await saveAndRefresh(patch);
+      if (!date) return showError('Choose a date.');
+      // As for plan runs, a moved run is unlogged on its new date
+      await saveAndRefresh({ id: activity.id, date, status: 'planned' });
     });
   }
 
@@ -184,36 +238,48 @@ const ViewsToday = (() => {
     window.MoveApp?.renderCurrentTab();
   }
 
+  // The same four buttons on every run card
+  function actionButtons(prefix, idAttr, status) {
+    const button = (action, icon, label, extra) =>
+      '<button type="button" class="icon-action-btn ' + (extra || '') + prefix + '-' + action + '-btn" ' + idAttr + '>' +
+      icon + '<span>' + label + '</span></button>';
+    const skipped = status === 'skipped';
+    return '<div class="icon-action-row">' +
+      button('log', ICONS.log, 'Log', status === 'done' ? 'is-done ' : '') +
+      button('edit', ICONS.edit, 'Edit') +
+      button('move', ICONS.move, 'Move') +
+      button('skip', skipped ? ICONS.undo : ICONS.skip, skipped ? 'Undo' : 'Skip', skipped ? 'is-skipped ' : '') +
+      '</div>';
+  }
+
   function renderAddedCard(activity, label) {
     const summary = (activity.distanceKm ? activity.distanceKm + ' km · ' : '') + activity.duration;
+    const badge = activity.status === 'done' ? ['badge-sage', 'Done']
+      : activity.status === 'skipped' ? ['badge-terra', 'Not Run']
+      : ['badge-ice', 'Planned'];
     return (
       '<div class="card" style="padding:14px;">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
       '<span class="eyebrow" style="margin:0;">' + esc(label) + '</span>' +
-      (activity.date > MoveState.getTodayStr()
-        ? '<span class="badge badge-ice">Planned</span></div>'
-        : '<span class="badge badge-sage">Added</span></div>') +
+      '<span class="badge ' + badge[0] + '">' + badge[1] + '</span></div>' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
       '<span class="eyebrow" style="margin:0;">' + esc(activity.type) + '</span>' +
       '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(summary) + '</span></div>' +
       (activity.note ? '<p class="muted" style="margin:4px 0 0;">' + esc(activity.note) + '</p>' : '') +
-      '<div class="icon-action-row">' +
-      '<button type="button" class="icon-action-btn act-edit-btn" data-aid="' + esc(activity.id) + '">' + ICONS.edit + '<span>Edit</span></button>' +
-      '<button type="button" class="icon-action-btn act-delete-btn" data-aid="' + esc(activity.id) + '">' + ICONS.skip + '<span>Delete</span></button>' +
-      '</div></div>'
+      actionButtons('act', 'data-aid="' + esc(activity.id) + '"', activity.status) +
+      '</div>'
     );
   }
 
   function bindActivityEvents() {
-    const find = (id) => MoveState.getActivities().find(a => a.id === id);
-    document.querySelectorAll('.act-edit-btn').forEach(btn => btn.addEventListener('click', () => {
-      const a = find(btn.dataset.aid);
-      if (a) openActivitySheet(a);
+    const on = (action, handler) => document.querySelectorAll('.act-' + action + '-btn').forEach(btn => btn.addEventListener('click', () => {
+      const a = MoveState.getActivities().find(x => x.id === btn.dataset.aid);
+      if (a) handler(a);
     }));
-    document.querySelectorAll('.act-delete-btn').forEach(btn => btn.addEventListener('click', () => {
-      const a = find(btn.dataset.aid);
-      if (a && window.confirm('Delete this run?')) saveAndRefresh({ id: a.id, deleted: true });
-    }));
+    on('log', openActivityLogSheet);
+    on('edit', openActivitySheet);
+    on('move', openActivityMoveSheet);
+    on('skip', a => saveAndRefresh({ id: a.id, status: a.status === 'skipped' ? 'planned' : 'skipped' }));
   }
 
   function renderTodayActivityCard(workout, planTotalWeeks) {
@@ -236,13 +302,8 @@ const ViewsToday = (() => {
       '<span class="eyebrow" style="margin:0;">' + esc(workout.type) + '</span>' +
       '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(targetSummary) + '</span></div>' +
       (workout.details ? '<p class="muted" style="margin:4px 0 0;">' + esc(workout.details) + '</p>' : '') +
-      '<div class="icon-action-row">' +
-      '<button type="button" class="icon-action-btn ' + (workout.status === 'done' ? 'is-done' : '') + ' today-log-btn" data-wid="' + esc(workout.id) + '">' +
-      ICONS.log + '<span>' + (workout.status === 'done' ? 'Edit' : 'Log') + '</span></button>' +
-      '<button type="button" class="icon-action-btn today-move-btn" data-wid="' + esc(workout.id) + '">' + ICONS.move + '<span>Move</span></button>' +
-      '<button type="button" class="icon-action-btn ' + (workout.status === 'skipped' ? 'is-skipped' : '') + ' today-skip-btn" data-wid="' + esc(workout.id) + '">' +
-      (workout.status === 'skipped' ? ICONS.undo : ICONS.skip) + '<span>' + (workout.status === 'skipped' ? 'Undo' : 'Skip') + '</span></button>' +
-      '</div></div>'
+      actionButtons('today', 'data-wid="' + esc(workout.id) + '"', workout.status) +
+      '</div>'
     );
   }
 
@@ -318,6 +379,10 @@ const ViewsToday = (() => {
     document.querySelectorAll('.today-log-btn').forEach(btn => btn.addEventListener('click', () => {
       const w = findWorkout(btn.dataset.wid);
       if (w) openLogSheet(w);
+    }));
+    document.querySelectorAll('.today-edit-btn').forEach(btn => btn.addEventListener('click', () => {
+      const w = findWorkout(btn.dataset.wid);
+      if (w) ViewsWeek.openEditPlanWorkoutSheet(w);
     }));
     document.querySelectorAll('.today-move-btn').forEach(btn => btn.addEventListener('click', () => {
       const w = findWorkout(btn.dataset.wid);

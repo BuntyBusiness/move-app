@@ -437,9 +437,16 @@ const MoveState = (() => {
     return next;
   }
 
+  function localDate(iso) {
+    const d = new Date(iso);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   function getActivities() {
     return state.activities
       .filter(a => !a.deleted)
+      // Runs saved before statuses existed: done only if they were back-dated when added
+      .map(a => a.status ? a : { ...a, status: a.createdAt && a.date < localDate(a.createdAt) ? 'done' : 'planned' })
       .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   }
 

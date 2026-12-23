@@ -382,6 +382,7 @@ const ViewsWeek = (() => {
 
   return {
     render,
-    bindEvents
+    bindEvents,
+    openEditPlanWorkoutSheet
   };
 })();
