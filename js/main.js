@@ -10,6 +10,11 @@ window.MoveApp = (() => {
       label.textContent = 'Setup';
       return;
     }
+    if (MoveState.hasPending()) {
+      dot.classList.remove('connected');
+      label.textContent = 'Not synced';
+      return;
+    }
     dot.classList.add('connected');
     label.textContent = st.lastSyncedAt ? 'Synced' : 'Cached';
   }
@@ -49,6 +54,7 @@ window.MoveApp = (() => {
     } catch (err) {
       if (err.message !== 'NO_CREDENTIALS') {
         console.warn('Sync warning:', err.message);
+        updateSyncBadge();
       }
     }
   }

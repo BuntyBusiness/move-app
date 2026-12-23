@@ -1,4 +1,6 @@
 const ViewsToday = (() => {
+  const esc = (v) => MoveState.escapeHtml(v);
+
   const ICONS = {
     log: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
     move: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="17 1 21 5 17 9"></polyline><line x1="3" y1="5" x2="21" y2="5"></line><polyline points="7 23 3 19 7 15"></polyline><line x1="21" y1="19" x2="3" y2="19"></line></svg>',
@@ -24,11 +26,11 @@ const ViewsToday = (() => {
       '<h2>Connect move-data</h2>' +
       '<p class="muted" style="margin-bottom:14px;">Stored only on this device.</p>' +
       '<div class="field-group"><label class="field-label" for="gh-owner">GitHub Username / Owner</label>' +
-      '<input id="gh-owner" class="field-input" type="text" value="' + creds.owner + '" /></div>' +
+      '<input id="gh-owner" class="field-input" type="text" value="' + esc(creds.owner) + '" /></div>' +
       '<div class="field-group"><label class="field-label" for="gh-repo">Private Data Repo Name</label>' +
-      '<input id="gh-repo" class="field-input" type="text" value="' + creds.repo + '" /></div>' +
+      '<input id="gh-repo" class="field-input" type="text" value="' + esc(creds.repo) + '" /></div>' +
       '<div class="field-group"><label class="field-label" for="gh-token">Fine-Grained Personal Access Token</label>' +
-      '<input id="gh-token" class="field-input" type="password" value="' + creds.token + '" /></div>' +
+      '<input id="gh-token" class="field-input" type="password" value="' + esc(creds.token) + '" /></div>' +
       '<div class="btn-stack"><button id="save-creds-btn" class="btn btn-primary" type="button">Save & Sync Now</button>' +
       '<button id="close-sheet-btn" class="btn btn-ghost" type="button">Cancel</button></div>'
     );
@@ -70,13 +72,13 @@ const ViewsToday = (() => {
     const defaultTime = workout.actualDuration || formatMinutesToHms(workout.minutes);
     openSheet(
       '<p class="eyebrow">Manual Check-In</p>' +
-      '<h2>Log ' + workout.type + '</h2>' +
+      '<h2>Log ' + esc(workout.type) + '</h2>' +
       '<div class="field-group"><label class="field-label" for="log-dist">Distance (km)</label>' +
-      '<input id="log-dist" class="field-input" type="number" step="0.01" inputmode="decimal" value="' + defaultDist + '" /></div>' +
+      '<input id="log-dist" class="field-input" type="number" step="0.01" inputmode="decimal" value="' + esc(defaultDist) + '" /></div>' +
       '<div class="field-group"><label class="field-label" for="log-time">Time (HH:MM:SS)</label>' +
-      '<input id="log-time" class="field-input" type="text" inputmode="numeric" value="' + defaultTime + '" /></div>' +
+      '<input id="log-time" class="field-input" type="text" inputmode="numeric" value="' + esc(defaultTime) + '" /></div>' +
       '<div class="field-group"><label class="field-label" for="log-pace">Avg Pace (optional)</label>' +
-      '<input id="log-pace" class="field-input" type="text" value="' + (workout.garmin?.avgPace || '') + '" /></div>' +
+      '<input id="log-pace" class="field-input" type="text" value="' + esc(workout.garmin?.avgPace || (workout.log?.pace || '').replace('/km', '')) + '" /></div>' +
       '<div class="btn-stack"><button id="confirm-log-btn" class="btn btn-sage" type="button">Save Run as Done</button>' +
       '<button id="cancel-log-btn" class="btn btn-ghost" type="button">Cancel</button></div>'
     );
@@ -100,9 +102,9 @@ const ViewsToday = (() => {
   function openMoveSheet(workout) {
     openSheet(
       '<p class="eyebrow">Reschedule Run</p>' +
-      '<h2>Move ' + workout.type + '</h2>' +
+      '<h2>Move ' + esc(workout.type) + '</h2>' +
       '<div class="field-group"><label class="field-label" for="move-date">New Date</label>' +
-      '<input id="move-date" class="field-input" type="date" value="' + workout.effectiveDate + '" /></div>' +
+      '<input id="move-date" class="field-input" type="date" value="' + esc(workout.effectiveDate) + '" /></div>' +
       '<div class="btn-stack"><button id="confirm-move-btn" class="btn btn-primary" type="button">Move Run</button>' +
       '<button id="cancel-move-btn" class="btn btn-ghost" type="button">Cancel</button></div>'
     );
@@ -131,17 +133,17 @@ const ViewsToday = (() => {
     return (
       '<div class="card" style="padding:14px;">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
-      '<span class="eyebrow" style="margin:0;">Today · ' + workout.effectiveDate + '</span>' +
+      '<span class="eyebrow" style="margin:0;">Today · ' + esc(workout.effectiveDate) + '</span>' +
       '<span class="badge ' + badgeClass + '">' + badgeText + '</span></div>' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
-      '<span class="eyebrow" style="margin:0;">' + workout.type + '</span>' +
-      '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + targetSummary + '</span></div>' +
-      (workout.details ? '<p class="muted" style="margin:4px 0 0;">' + workout.details + '</p>' : '') +
+      '<span class="eyebrow" style="margin:0;">' + esc(workout.type) + '</span>' +
+      '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(targetSummary) + '</span></div>' +
+      (workout.details ? '<p class="muted" style="margin:4px 0 0;">' + esc(workout.details) + '</p>' : '') +
       '<div class="icon-action-row">' +
-      '<button type="button" class="icon-action-btn ' + (workout.status === 'done' ? 'is-done' : '') + ' today-log-btn" data-wid="' + workout.id + '">' +
+      '<button type="button" class="icon-action-btn ' + (workout.status === 'done' ? 'is-done' : '') + ' today-log-btn" data-wid="' + esc(workout.id) + '">' +
       ICONS.log + '<span>' + (workout.status === 'done' ? 'Edit' : 'Log') + '</span></button>' +
-      '<button type="button" class="icon-action-btn today-move-btn" data-wid="' + workout.id + '">' + ICONS.move + '<span>Move</span></button>' +
-      '<button type="button" class="icon-action-btn ' + (workout.status === 'skipped' ? 'is-skipped' : '') + ' today-skip-btn" data-wid="' + workout.id + '">' +
+      '<button type="button" class="icon-action-btn today-move-btn" data-wid="' + esc(workout.id) + '">' + ICONS.move + '<span>Move</span></button>' +
+      '<button type="button" class="icon-action-btn ' + (workout.status === 'skipped' ? 'is-skipped' : '') + ' today-skip-btn" data-wid="' + esc(workout.id) + '">' +
       (workout.status === 'skipped' ? ICONS.undo : ICONS.skip) + '<span>' + (workout.status === 'skipped' ? 'Undo' : 'Skip') + '</span></button>' +
       '</div></div>'
     );

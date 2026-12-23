@@ -1,5 +1,6 @@
 const ViewsPlan = (() => {
   const expandedIds = new Set();
+  const esc = (v) => MoveState.escapeHtml(v);
 
   const COURSE_PRESETS = {
     'palm-drive': {
@@ -178,30 +179,30 @@ const ViewsPlan = (() => {
     const existing = item || {};
     ViewsToday.openSheet(`
       <p class="eyebrow">${isPrimary ? 'Active Training Plan' : existing.id ? 'Edit Plan / Event' : 'Add Plan / Event'}</p>
-      <h2>${existing.id ? `Edit ${existing.name}` : 'New Plan / Event'}</h2>
+      <h2>${existing.id ? `Edit ${esc(existing.name)}` : 'New Plan / Event'}</h2>
       <div class="field-group">
         <label class="field-label" for="ev-name">Plan / Event Name</label>
-        <input id="ev-name" class="field-input" type="text" value="${existing.name || ''}" placeholder="e.g. Zurich Half Marathon" />
+        <input id="ev-name" class="field-input" type="text" value="${esc(existing.name)}" placeholder="e.g. Zurich Half Marathon" />
       </div>
       <div class="field-group">
         <label class="field-label" for="ev-date">Target / Race Date</label>
-        <input id="ev-date" class="field-input" type="date" value="${existing.raceDate || ''}" />
+        <input id="ev-date" class="field-input" type="date" value="${esc(existing.raceDate)}" />
       </div>
       <div class="field-group">
         <label class="field-label" for="ev-loc">Location</label>
-        <input id="ev-loc" class="field-input" type="text" value="${existing.location || ''}" placeholder="City, Country" />
+        <input id="ev-loc" class="field-input" type="text" value="${esc(existing.location)}" placeholder="City, Country" />
       </div>
       <div class="field-group">
         <label class="field-label" for="ev-dist">Distance</label>
-        <input id="ev-dist" class="field-input" type="text" value="${existing.distance || '21.1 km'}" placeholder="21.1 km or 42.2 km" />
+        <input id="ev-dist" class="field-input" type="text" value="${esc(existing.distance || '21.1 km')}" placeholder="21.1 km or 42.2 km" />
       </div>
       <div class="field-group">
         <label class="field-label" for="ev-goal">Goal Time / Target</label>
-        <input id="ev-goal" class="field-input" type="text" value="${existing.goalTime || ''}" placeholder="e.g. Sub 2:05:00" />
+        <input id="ev-goal" class="field-input" type="text" value="${esc(existing.goalTime)}" placeholder="e.g. Sub 2:05:00" />
       </div>
       <div class="field-group">
         <label class="field-label" for="ev-notes">Notes</label>
-        <input id="ev-notes" class="field-input" type="text" value="${existing.notes || ''}" placeholder="Course notes, start time, focus..." />
+        <input id="ev-notes" class="field-input" type="text" value="${esc(existing.notes)}" placeholder="Course notes, start time, focus..." />
       </div>
       <div class="btn-stack">
         <button id="save-ev-btn" class="btn btn-primary" type="button">Save Plan</button>
@@ -270,20 +271,20 @@ const ViewsPlan = (() => {
       <div class="${isPrimary ? 'card-ice' : 'card'}" style="padding:14px;">
         <div class="plan-card-meta-row">
           <div>
-            <p class="eyebrow" style="margin:0 0 2px;">${item.raceDate || 'TBD'}${item.location ? ` · ${item.location}` : ''}</p>
-            <h2 style="margin:0;">${item.name}</h2>
+            <p class="eyebrow" style="margin:0 0 2px;">${esc(item.raceDate || 'TBD')}${item.location ? ` · ${esc(item.location)}` : ''}</p>
+            <h2 style="margin:0;">${esc(item.name)}</h2>
           </div>
           ${countdown ? `<span class="countdown-label">${countdown}</span>` : ''}
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;">
           <p class="muted" style="margin:0;">
-            ${item.distance || '21.1 km'}${item.goalTime ? ` · Goal: ${item.goalTime}` : ''}
+            ${esc(item.distance || '21.1 km')}${item.goalTime ? ` · Goal: ${esc(item.goalTime)}` : ''}
           </p>
           <button
             type="button"
             class="plan-text-action edit-plan-btn"
-            data-eid="${id}"
+            data-eid="${esc(id)}"
             data-primary="${isPrimary ? '1' : '0'}"
           >
             Edit
@@ -293,13 +294,13 @@ const ViewsPlan = (() => {
         ${isOpen ? `
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(25,28,26,0.08);">
             ${renderCourseVisuals(item)}
-            ${item.notes ? `<p class="muted" style="margin:0;">${item.notes}</p>` : ''}
+            ${item.notes ? `<p class="muted" style="margin:0;">${esc(item.notes)}</p>` : ''}
           </div>
         ` : ''}
 
         ${!isPrimary ? `
           <div style="margin-top:8px;">
-            <button type="button" class="plan-text-action toggle-plan-details-btn" data-eid="${id}">
+            <button type="button" class="plan-text-action toggle-plan-details-btn" data-eid="${esc(id)}">
               ${isOpen ? 'Hide Details ▲' : 'Show Course & Details ▼'}
             </button>
           </div>

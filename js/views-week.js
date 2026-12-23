@@ -1,4 +1,6 @@
 const ViewsWeek = (() => {
+  const esc = (v) => MoveState.escapeHtml(v);
+
   const ICONS = {
     log: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
     edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="16 3 21 8 8 21 3 21 3 16 16 3"></polygon></svg>',
@@ -61,26 +63,26 @@ const ViewsWeek = (() => {
 
     ViewsToday.openSheet(`
       <p class="eyebrow">Edit Planned Session</p>
-      <h2>Edit ${currentType}</h2>
+      <h2>Edit ${esc(currentType)}</h2>
       <div class="field-group">
         <label class="field-label" for="edit-w-type">Workout Type</label>
-        <input id="edit-w-type" class="field-input" type="text" value="${currentType}" placeholder="EASY, TEMPO, INTERVALS, LONG RUN" />
+        <input id="edit-w-type" class="field-input" type="text" value="${esc(currentType)}" placeholder="EASY, TEMPO, INTERVALS, LONG RUN" />
       </div>
       <div class="field-group">
         <label class="field-label" for="edit-w-date">Scheduled Date</label>
-        <input id="edit-w-date" class="field-input" type="date" value="${currentDate}" />
+        <input id="edit-w-date" class="field-input" type="date" value="${esc(currentDate)}" />
       </div>
       <div class="field-group">
         <label class="field-label" for="edit-w-mins">Planned Duration (mins)</label>
-        <input id="edit-w-mins" class="field-input" type="number" step="1" min="0" value="${currentMinutes}" placeholder="45" />
+        <input id="edit-w-mins" class="field-input" type="number" step="1" min="0" value="${esc(currentMinutes)}" placeholder="45" />
       </div>
       <div class="field-group">
         <label class="field-label" for="edit-w-km">Estimated Distance (km)</label>
-        <input id="edit-w-km" class="field-input" type="number" step="0.1" min="0" value="${currentKm}" placeholder="7.5" />
+        <input id="edit-w-km" class="field-input" type="number" step="0.1" min="0" value="${esc(currentKm)}" placeholder="7.5" />
       </div>
       <div class="field-group">
         <label class="field-label" for="edit-w-details">Session Notes / Structure</label>
-        <input id="edit-w-details" class="field-input" type="text" value="${currentDetails}" placeholder="Warm-up, paces, cues..." />
+        <input id="edit-w-details" class="field-input" type="text" value="${esc(currentDetails)}" placeholder="Warm-up, paces, cues..." />
       </div>
       <div class="btn-stack">
         <button id="save-edit-w-btn" class="btn btn-primary" type="button">Save Changes</button>
@@ -102,8 +104,11 @@ const ViewsWeek = (() => {
 
       if (target) {
         target.type = nextType;
-        target.date = nextDate;
-        target.day = getDayNameMonToSun(nextDate, target.day);
+        // Only rewrite the planned date if it was actually changed
+        if (nextDate !== currentDate) {
+          target.date = nextDate;
+          target.day = getDayNameMonToSun(nextDate, target.day);
+        }
         target.minutes = Number.isFinite(minsVal) ? minsVal : null;
         target.estimatedKm = Number.isFinite(kmVal) ? kmVal : target.estimatedKm;
         if (target.type === 'RACE') {
@@ -112,11 +117,9 @@ const ViewsWeek = (() => {
         target.details = nextDetails;
       }
 
-      if (workout.log?.status === 'moved' && nextDate !== workout.effectiveDate) {
-        await MoveState.saveWorkoutLog({ ...workout, date: nextDate }, {
-          status: 'moved',
-          movedToDate: nextDate
-        });
+      // A new planned date replaces any earlier move
+      if (nextDate !== currentDate && workout.log?.movedToDate) {
+        await MoveState.saveWorkoutLog(workout, { movedToDate: null });
       }
 
       if (typeof MoveState.savePlanWorkouts === 'function') {
@@ -162,8 +165,8 @@ const ViewsWeek = (() => {
         <div class="week-hero-top">
           <div class="week-hero-header">
             <div>
-              <h1 class="week-hero-title">${plan.name}</h1>
-              <p class="week-hero-sub">${subtitleParts.join(' · ')}</p>
+              <h1 class="week-hero-title">${esc(plan.name)}</h1>
+              <p class="week-hero-sub">${esc(subtitleParts.join(' · '))}</p>
             </div>
             ${daysLeft !== null ? `
               <div class="week-countdown">
@@ -214,29 +217,29 @@ const ViewsWeek = (() => {
     return `
       <div class="card" style="padding:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-          <span class="eyebrow" style="margin:0;">${dayLabel} · ${w.effectiveDate}</span>
+          <span class="eyebrow" style="margin:0;">${esc(dayLabel)} · ${esc(w.effectiveDate)}</span>
           ${statusBadge}
         </div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
-          <span class="eyebrow" style="margin:0;">${w.type}</span>
-          <span class="eyebrow" style="margin:0;white-space:nowrap;">${actualOrTarget}</span>
+          <span class="eyebrow" style="margin:0;">${esc(w.type)}</span>
+          <span class="eyebrow" style="margin:0;white-space:nowrap;">${esc(actualOrTarget)}</span>
         </div>
-        ${w.details ? `<p class="muted" style="margin:4px 0 0;">${w.details}</p>` : ''}
+        ${w.details ? `<p class="muted" style="margin:4px 0 0;">${esc(w.details)}</p>` : ''}
 
         <div class="icon-action-row">
-          <button type="button" class="icon-action-btn ${w.status === 'done' ? 'is-done' : ''} week-log-btn" data-wid="${w.id}" aria-label="${w.status === 'done' ? 'Edit log' : 'Log run'}" title="${w.status === 'done' ? 'Edit Log' : 'Log Run'}">
+          <button type="button" class="icon-action-btn ${w.status === 'done' ? 'is-done' : ''} week-log-btn" data-wid="${esc(w.id)}" aria-label="${w.status === 'done' ? 'Edit log' : 'Log run'}" title="${w.status === 'done' ? 'Edit Log' : 'Log Run'}">
             ${ICONS.log}
             <span>Log</span>
           </button>
-          <button type="button" class="icon-action-btn week-edit-plan-btn" data-wid="${w.id}" aria-label="Edit planned workout" title="Edit">
+          <button type="button" class="icon-action-btn week-edit-plan-btn" data-wid="${esc(w.id)}" aria-label="Edit planned workout" title="Edit">
             ${ICONS.edit}
             <span>Edit</span>
           </button>
-          <button type="button" class="icon-action-btn week-move-btn" data-wid="${w.id}" aria-label="Move day" title="Move">
+          <button type="button" class="icon-action-btn week-move-btn" data-wid="${esc(w.id)}" aria-label="Move day" title="Move">
             ${ICONS.move}
             <span>Move</span>
           </button>
-          <button type="button" class="icon-action-btn ${w.status === 'skipped' ? 'is-skipped' : ''} week-skip-btn" data-wid="${w.id}" aria-label="${w.status === 'skipped' ? 'Undo skip' : 'Skip run'}" title="${w.status === 'skipped' ? 'Undo' : 'Skip'}">
+          <button type="button" class="icon-action-btn ${w.status === 'skipped' ? 'is-skipped' : ''} week-skip-btn" data-wid="${esc(w.id)}" aria-label="${w.status === 'skipped' ? 'Undo skip' : 'Skip run'}" title="${w.status === 'skipped' ? 'Undo' : 'Skip'}">
             ${w.status === 'skipped' ? ICONS.undo : ICONS.skip}
             <span>${w.status === 'skipped' ? 'Undo' : 'Skip'}</span>
           </button>

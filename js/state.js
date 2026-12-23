@@ -19,6 +19,22 @@ const MoveState = (() => {
     state.extraPlans = [];
   }
 
+  // Changes saved on this device that have not reached GitHub yet
+  if (!state.pending) {
+    state.pending = { logs: {}, plan: false, extraPlans: false };
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+  }
+
+  function hasPending() {
+    const p = state.pending;
+    return Boolean(p.plan || p.extraPlans || Object.keys(p.logs).length);
+  }
+
   function getTodayStr() {
     const now = new Date();
     const y = now.getFullYear();
@@ -152,22 +168,24 @@ const MoveState = (() => {
     return workouts;
   }
 
-  async function saveExtraPlans(plansList) {
-    const st = getState();
-    const normalized = Array.isArray(plansList) ? plansList : [];
-    st.extraPlans = normalized;
-    saveCache();
-
-    if (GitHubSync.getCreds()?.token) {
-      const updated = await GitHubSync.patchWithRetry(
-        EXTRA_PLANS_PATH,
-        () => ({ plans: normalized }),
-        'Save extra plans/events'
-      );
-      st.extraPlans = Array.isArray(updated?.plans) ? updated.plans : normalized;
-      st.lastSyncedAt = new Date().toISOString();
-      saveCache();
+  async function pushExtraPlans() {
+    try {
+      const plans = state.extraPlans;
+      await GitHubSync.patchWithRetry(EXTRA_PLANS_PATH, () => ({ plans }), 'Save extra plans/events');
+      state.pending.extraPlans = false;
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Extra plans not synced:', err.message);
     }
+    saveCache();
+  }
+
+  async function saveExtraPlans(plansList) {
+    state.extraPlans = Array.isArray(plansList) ? plansList : [];
+    const online = Boolean(GitHubSync.getCreds()?.token);
+    if (online) state.pending.extraPlans = true;
+    saveCache();
+    if (online) await pushExtraPlans();
   }
 
   async function saveExtraPlan(planObj) {
@@ -182,51 +200,36 @@ const MoveState = (() => {
     await saveExtraPlans(list);
   }
 
-  async function savePlanMeta(planMeta) {
-    const st = getState();
-    const nextPlan = { ...(st.plan || {}), ...(planMeta || {}) };
-    st.plan = nextPlan;
-    saveCache();
-
-    if (GitHubSync.getCreds()?.token) {
-      const updated = await GitHubSync.patchWithRetry(
+  async function pushPlan() {
+    try {
+      const plan = state.plan;
+      await GitHubSync.patchWithRetry(
         PLAN_PATH,
-        (fresh) => ({
-          ...(fresh || {}),
-          ...nextPlan,
-          workouts: Array.isArray(nextPlan.workouts)
-            ? nextPlan.workouts
-            : (Array.isArray(fresh?.workouts) ? fresh.workouts : [])
-        }),
-        `Update plan metadata (${nextPlan.id || nextPlan.name || 'active'})`
+        (fresh) => ({ ...(fresh || {}), ...plan }),
+        'Update training plan'
       );
-      st.plan = updated || nextPlan;
-      st.lastSyncedAt = new Date().toISOString();
-      saveCache();
+      state.pending.plan = false;
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Plan not synced:', err.message);
     }
+    saveCache();
+  }
+
+  async function savePlan(changes) {
+    state.plan = { ...(state.plan || {}), ...changes };
+    const online = Boolean(GitHubSync.getCreds()?.token);
+    if (online) state.pending.plan = true;
+    saveCache();
+    if (online) await pushPlan();
+  }
+
+  async function savePlanMeta(planMeta) {
+    await savePlan(planMeta || {});
   }
 
   async function savePlanWorkouts(workouts) {
-    const st = getState();
-    const nextWorkouts = Array.isArray(workouts) ? workouts : [];
-    if (st.plan) {
-      st.plan = { ...st.plan, workouts: nextWorkouts };
-    }
-    saveCache();
-
-    if (GitHubSync.getCreds()?.token) {
-      const updated = await GitHubSync.patchWithRetry(
-        PLAN_PATH,
-        (fresh) => ({
-          ...(fresh || st.plan || {}),
-          workouts: nextWorkouts
-        }),
-        'Update planned workouts'
-      );
-      st.plan = updated || st.plan;
-      st.lastSyncedAt = new Date().toISOString();
-      saveCache();
-    }
+    await savePlan({ workouts: Array.isArray(workouts) ? workouts : [] });
   }
 
   async function importGarminActivities(activities) {
@@ -312,14 +315,20 @@ const MoveState = (() => {
     return `${String(wholeMin).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}/km`;
   }
 
-  function getAllLogEntries() {
-    const entries = [];
-    Object.values(state.logsByWeek || {}).forEach(weekObj => {
-      if (weekObj && Array.isArray(weekObj.entries)) {
-        entries.push(...weekObj.entries);
-      }
+  // All saved entries for one workout, oldest first, with the week file each lives in
+  function findLogEntries(workoutId) {
+    const found = [];
+    Object.entries(state.logsByWeek || {}).forEach(([weekKey, weekObj]) => {
+      (weekObj?.entries || []).forEach(entry => {
+        if (entry.workoutId === workoutId) found.push({ weekKey, entry });
+      });
     });
-    return entries;
+    return found.sort((a, b) => (a.entry.updatedAt || '').localeCompare(b.entry.updatedAt || ''));
+  }
+
+  function getLog(workoutId) {
+    const found = findLogEntries(workoutId);
+    return found.length ? Object.assign({}, ...found.map(f => f.entry)) : null;
   }
 
   /**
@@ -327,11 +336,9 @@ const MoveState = (() => {
    * and any Garmin activity (Garmin always overrides manual actuals).
    */
   function resolveWorkout(workout) {
-    const entries = getAllLogEntries();
-    const log = entries.find(e => e.workoutId === workout.id) || null;
-    const effectiveDate = (log && log.status === 'moved' && log.movedToDate)
-      ? log.movedToDate
-      : workout.date;
+    const log = getLog(workout.id);
+    // A moved date stays in force after the run is logged or skipped
+    const effectiveDate = log?.movedToDate || workout.date;
 
     const garminMatch = (state.garminActivities || []).find(g => g.date === effectiveDate) || null;
     const estimatedKm = estimateDistanceKm(workout);
@@ -384,16 +391,77 @@ const MoveState = (() => {
     return state.plan.totalWeeks || 10;
   }
 
+  function upsertEntry(weekObj, weekKey, entry) {
+    const week = weekObj && Array.isArray(weekObj.entries) ? weekObj : { isoWeek: weekKey, entries: [] };
+    const idx = week.entries.findIndex(e => e.workoutId === entry.workoutId);
+    if (idx >= 0) week.entries[idx] = { ...week.entries[idx], ...entry };
+    else week.entries.push(entry);
+    return week;
+  }
+
+  async function pushLog(workoutId) {
+    const item = state.pending.logs[workoutId];
+    if (!item) return;
+    const { weekKey, entry } = item;
+    try {
+      const updatedWeek = await GitHubSync.patchWithRetry(
+        `logs/${weekKey}.json`,
+        (fresh) => upsertEntry(fresh, weekKey, entry),
+        `Log ${workoutId} (${entry.status})`
+      );
+      // Keep it queued if a newer change was made while this one was uploading
+      if (state.pending.logs[workoutId]?.entry.updatedAt === entry.updatedAt) {
+        delete state.pending.logs[workoutId];
+        state.logsByWeek[weekKey] = updatedWeek;
+      }
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Log not synced:', err.message);
+    }
+    saveCache();
+  }
+
+  async function pushPending() {
+    if (state.pending.plan) await pushPlan();
+    if (state.pending.extraPlans) await pushExtraPlans();
+    for (const workoutId of Object.keys(state.pending.logs)) {
+      await pushLog(workoutId);
+    }
+  }
+
+  // Every week of the plan, plus today's week
+  function getLogWeekKeys() {
+    const keys = new Set([getIsoWeekKey(getTodayStr())]);
+    const dates = (state.plan?.workouts || []).map(w => w.date).filter(Boolean);
+    if (state.plan?.startDate) dates.push(state.plan.startDate);
+    if (state.plan?.raceDate) dates.push(state.plan.raceDate);
+    if (dates.length) {
+      dates.sort();
+      const day = new Date(`${dates[0]}T12:00:00Z`);
+      const last = getIsoWeekKey(dates[dates.length - 1]);
+      for (let i = 0; i < 60; i++) {
+        const key = getIsoWeekKey(day.toISOString().slice(0, 10));
+        keys.add(key);
+        if (key >= last) break;
+        day.setUTCDate(day.getUTCDate() + 7);
+      }
+    }
+    return Array.from(keys);
+  }
+
   async function syncFromGitHub() {
     const creds = GitHubSync.getCreds();
     if (!creds || !creds.token) return false;
+
+    // Upload anything left over from a failed save before reading
+    await pushPending();
 
     const [planRes, garminRes] = await Promise.all([
       GitHubSync.readJson(PLAN_PATH),
       GitHubSync.readJson(GARMIN_PATH)
     ]);
 
-    if (planRes.data) {
+    if (planRes.data && !state.pending.plan) {
       state.plan = planRes.data;
     }
     if (garminRes.data && Array.isArray(garminRes.data.activities)) {
@@ -402,21 +470,15 @@ const MoveState = (() => {
 
     try {
       const extraRes = await GitHubSync.readJson(EXTRA_PLANS_PATH);
-      if (extraRes.data && Array.isArray(extraRes.data.plans)) {
+      if (!state.pending.extraPlans && Array.isArray(extraRes.data?.plans)) {
         state.extraPlans = extraRes.data.plans;
       }
     } catch {
       // Keep cached extra plans if not created yet
     }
 
-    // Load weekly log files referenced by workouts
-    const weekKeys = new Set();
-    (state.plan?.workouts || []).forEach(w => {
-      weekKeys.add(getIsoWeekKey(w.date));
-    });
-    weekKeys.add(getIsoWeekKey(getTodayStr()));
-
-    await Promise.all(Array.from(weekKeys).map(async (wkKey) => {
+    // Load weekly log files
+    await Promise.all(getLogWeekKeys().map(async (wkKey) => {
       try {
         const res = await GitHubSync.readJson(`logs/${wkKey}.json`);
         if (res.data) {
@@ -427,6 +489,11 @@ const MoveState = (() => {
       }
     }));
 
+    // Still-unsynced changes stay on top of what GitHub returned
+    Object.values(state.pending.logs).forEach(({ weekKey, entry }) => {
+      state.logsByWeek[weekKey] = upsertEntry(state.logsByWeek[weekKey], weekKey, entry);
+    });
+
     if (!state.selectedWeek) {
       state.selectedWeek = getCurrentWeekNumber();
     }
@@ -436,54 +503,28 @@ const MoveState = (() => {
   }
 
   /**
-   * Saves a single manual log entry (done, moved, skipped) by ID
-   * to its ISO week JSON file using conflict-safe retry.
+   * Saves a manual log entry (done, moved, skipped). It stays in one week file:
+   * the one that already holds it, otherwise the week of the planned date.
    */
   async function saveWorkoutLog(workout, patch) {
-    const weekKey = getIsoWeekKey(workout.date);
-    const logPath = `logs/${weekKey}.json`;
-    const entryId = patch.id || `log_${workout.id}`;
-
-    const newEntry = {
-      id: entryId,
+    const existing = findLogEntries(workout.id);
+    const weekKey = existing.length
+      ? existing[existing.length - 1].weekKey
+      : getIsoWeekKey(workout.date);
+    const entry = {
+      ...(getLog(workout.id) || {}),
+      id: `log_${workout.id}`,
       workoutId: workout.id,
-      updatedAt: new Date().toISOString(),
-      ...patch
+      ...patch,
+      updatedAt: new Date().toISOString()
     };
 
-    // Optimistic local update first so UI responds immediately
-    const currentWeek = state.logsByWeek[weekKey] || { isoWeek: weekKey, entries: [] };
-    const idx = currentWeek.entries.findIndex(e => e.id === entryId || e.workoutId === workout.id);
-    if (idx >= 0) {
-      currentWeek.entries[idx] = { ...currentWeek.entries[idx], ...newEntry };
-    } else {
-      currentWeek.entries.push(newEntry);
-    }
-    state.logsByWeek[weekKey] = currentWeek;
+    // Save on the device first so the screen responds immediately
+    state.logsByWeek[weekKey] = upsertEntry(state.logsByWeek[weekKey], weekKey, entry);
+    const online = Boolean(GitHubSync.getCreds()?.token);
+    if (online) state.pending.logs[workout.id] = { weekKey, entry };
     saveCache();
-
-    // Persist to private GitHub repo with fresh read + retry
-    if (GitHubSync.getCreds()?.token) {
-      const updatedWeek = await GitHubSync.patchWithRetry(
-        logPath,
-        (fresh) => {
-          const base = fresh && Array.isArray(fresh.entries)
-            ? fresh
-            : { isoWeek: weekKey, entries: [] };
-          const found = base.entries.findIndex(e => e.id === entryId || e.workoutId === workout.id);
-          if (found >= 0) {
-            base.entries[found] = { ...base.entries[found], ...newEntry };
-          } else {
-            base.entries.push(newEntry);
-          }
-          return base;
-        },
-        `Log ${workout.id} (${newEntry.status})`
-      );
-      state.logsByWeek[weekKey] = updatedWeek;
-      state.lastSyncedAt = new Date().toISOString();
-      saveCache();
-    }
+    if (online) await pushLog(workout.id);
   }
 
   return {
@@ -504,6 +545,9 @@ const MoveState = (() => {
     resolveWorkout,
     getCurrentWeekNumber,
     syncFromGitHub,
-    saveWorkoutLog
+    saveWorkoutLog,
+    getLog,
+    hasPending,
+    escapeHtml
   };
 })();
