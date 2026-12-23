@@ -3,6 +3,8 @@ const MoveState = (() => {
   const PLAN_PATH = 'plans/palm-drive-hm-2026.json';
   const EXTRA_PLANS_PATH = 'plans/extra-plans.json';
   const GARMIN_PATH = 'garmin/activities.json';
+  // Activities added by hand (not part of a training plan)
+  const ACTIVITIES_PATH = 'activities/added.json';
 
   let state = loadCache() || {
     plan: null,
@@ -24,6 +26,12 @@ const MoveState = (() => {
     state.pending = { logs: {}, plan: false, extraPlans: false };
   }
 
+  if (!Array.isArray(state.activities)) state.activities = [];
+  if (!state.pending.activities) state.pending.activities = {};
+
+  // The Week tab opens on the current week each time the app starts
+  state.selectedWeek = null;
+
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => (
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -32,7 +40,7 @@ const MoveState = (() => {
 
   function hasPending() {
     const p = state.pending;
-    return Boolean(p.plan || p.extraPlans || Object.keys(p.logs).length);
+    return Boolean(p.plan || p.extraPlans || Object.keys(p.logs).length || Object.keys(p.activities).length);
   }
 
   function getTodayStr() {
@@ -421,7 +429,65 @@ const MoveState = (() => {
     saveCache();
   }
 
+  function upsertById(list, item) {
+    const next = Array.isArray(list) ? [...list] : [];
+    const idx = next.findIndex(a => a.id === item.id);
+    if (idx >= 0) next[idx] = item;
+    else next.push(item);
+    return next;
+  }
+
+  function getActivities() {
+    return state.activities
+      .filter(a => !a.deleted)
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+  }
+
+  async function pushActivity(id) {
+    const item = state.pending.activities[id];
+    if (!item) return;
+    try {
+      const updated = await GitHubSync.patchWithRetry(
+        ACTIVITIES_PATH,
+        (fresh) => ({ ...(fresh || {}), activities: upsertById(fresh?.activities, item) }),
+        item.deleted ? 'Delete activity' : `Save ${item.type} ${item.date}`
+      );
+      // Keep it queued if a newer change was made while this one was uploading
+      if (state.pending.activities[id]?.updatedAt === item.updatedAt) {
+        delete state.pending.activities[id];
+      }
+      state.activities = updated.activities;
+      Object.values(state.pending.activities).forEach(p => { state.activities = upsertById(state.activities, p); });
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Activity not synced:', err.message);
+    }
+    saveCache();
+  }
+
+  /** Adds, changes or (with deleted: true) removes an activity. */
+  async function saveActivity(patch) {
+    const now = new Date().toISOString();
+    const existing = state.activities.find(a => a.id === patch.id);
+    const item = {
+      id: `act_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      type: 'run',
+      createdAt: now,
+      ...existing,
+      ...patch,
+      updatedAt: now
+    };
+    state.activities = upsertById(state.activities, item);
+    // Always queued, so anything added before Setup is uploaded once connected
+    state.pending.activities[item.id] = item;
+    saveCache();
+    if (GitHubSync.getCreds()?.token) await pushActivity(item.id);
+  }
+
   async function pushPending() {
+    for (const id of Object.keys(state.pending.activities)) {
+      await pushActivity(id);
+    }
     if (state.pending.plan) await pushPlan();
     if (state.pending.extraPlans) await pushExtraPlans();
     for (const workoutId of Object.keys(state.pending.logs)) {
@@ -477,6 +543,16 @@ const MoveState = (() => {
       // Keep cached extra plans if not created yet
     }
 
+    try {
+      const actRes = await GitHubSync.readJson(ACTIVITIES_PATH);
+      if (Array.isArray(actRes.data?.activities)) {
+        state.activities = actRes.data.activities;
+        Object.values(state.pending.activities).forEach(p => { state.activities = upsertById(state.activities, p); });
+      }
+    } catch {
+      // Keep cached activities if offline
+    }
+
     // Load weekly log files
     await Promise.all(getLogWeekKeys().map(async (wkKey) => {
       try {
@@ -494,9 +570,6 @@ const MoveState = (() => {
       state.logsByWeek[weekKey] = upsertEntry(state.logsByWeek[weekKey], weekKey, entry);
     });
 
-    if (!state.selectedWeek) {
-      state.selectedWeek = getCurrentWeekNumber();
-    }
     state.lastSyncedAt = new Date().toISOString();
     saveCache();
     return true;
@@ -547,6 +620,8 @@ const MoveState = (() => {
     syncFromGitHub,
     saveWorkoutLog,
     getLog,
+    getActivities,
+    saveActivity,
     hasPending,
     escapeHtml
   };

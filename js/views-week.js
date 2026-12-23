@@ -33,10 +33,19 @@ const ViewsWeek = (() => {
       const planWeek1Monday = getMondayOfWeek(startDate);
       const effWeekMonday = getMondayOfWeek(effDate);
       const weekDiff = Math.round((effWeekMonday - planWeek1Monday) / (7 * 86400000)) + 1;
-      return Math.max(1, Math.min(plan?.totalWeeks || 52, weekDiff));
+      return weekDiff; // may fall before or after the plan
     }
 
     return workout.week || 1;
+  }
+
+  // "4 Jan – 10 Jan" for calendar weeks outside the plan
+  function getWeekRangeLabel(plan, weekNo) {
+    const start = getMondayOfWeek(parseIsoDateLocal(plan.startDate || plan.workouts[0].date));
+    start.setDate(start.getDate() + (weekNo - 1) * 7);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    const fmt = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    return `${fmt(start)} – ${fmt(end)}`;
   }
 
   function getDayNameMonToSun(dateStr, fallbackDay) {
@@ -263,10 +272,18 @@ const ViewsWeek = (() => {
     }
 
     const totalWeeks = plan.totalWeeks || 10;
-    const currentWeek = MoveState.getCurrentWeekNumber
-      ? Math.max(1, Math.min(totalWeeks, getMondayWeekNumber(plan, { effectiveDate: MoveState.getTodayStr() })))
-      : 1;
-    const selectedWeek = st.selectedWeek || currentWeek;
+    const currentWeek = getMondayWeekNumber(plan, { effectiveDate: MoveState.getTodayStr() });
+    const selectedWeek = st.selectedWeek ?? currentWeek;
+    const activities = MoveState.getActivities().map(a => ({ ...a, week: getMondayWeekNumber(plan, { effectiveDate: a.date }) }));
+    const usedWeeks = [currentWeek, ...activities.map(a => a.week)];
+    const firstWeek = Math.min(1, ...usedWeeks);
+    const lastWeek = Math.max(totalWeeks, ...usedWeeks);
+    const inPlan = selectedWeek >= 1 && selectedWeek <= totalWeeks;
+    const showArrows = firstWeek < 1 || lastWeek > totalWeeks;
+    const arrow = (step, symbol, label) => {
+      const target = selectedWeek + step;
+      return `<button type="button" class="btn btn-secondary btn-compact-add week-arrow" data-week="${target}" aria-label="${label}" ${target < firstWeek || target > lastWeek ? 'disabled style="opacity:0.35;"' : ''}>${symbol}</button>`;
+    };
 
     const resolvedAll = plan.workouts.map(raw => {
       const resolved = MoveState.resolveWorkout(raw);
@@ -280,24 +297,37 @@ const ViewsWeek = (() => {
     const weekEstKm = weekWorkouts.reduce((sum, w) => sum + (w.estimatedKm || 0), 0);
     const weekDoneKm = weekWorkouts.reduce((sum, w) => sum + (w.status === 'done' ? (w.actualDistanceKm || 0) : 0), 0);
 
+    const rows = [
+      ...weekWorkouts.map(w => ({ date: w.effectiveDate, html: renderWorkoutRow(w) })),
+      ...activities.filter(a => a.week === selectedWeek).map(a => ({
+        date: a.date,
+        html: ViewsToday.renderAddedCard(a, `${getDayNameMonToSun(a.date)} · ${a.date}`)
+      }))
+    ].sort((a, b) => a.date.localeCompare(b.date));
+
     return `
       ${renderPlanProgressHero(plan, resolvedAll, totalWeeks, currentWeek, selectedWeek)}
 
-      <div style="display:flex;justify-content:space-between;align-items:baseline;padding:0 2px;">
-        <h2 style="margin:0;">Week ${selectedWeek}</h2>
-        <span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 2px;">
+        <h2 style="margin:0;">${inPlan ? `Week ${selectedWeek}` : esc(getWeekRangeLabel(plan, selectedWeek))}</h2>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${inPlan ? `<span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>` : ''}
+          ${showArrows ? arrow(-1, '‹', 'Previous week') + arrow(1, '›', 'Next week') : ''}
+        </div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;">
-        ${weekWorkouts.length
-          ? weekWorkouts.map(renderWorkoutRow).join('')
+        ${rows.length
+          ? rows.map(r => r.html).join('')
           : '<div class="card"><p class="muted" style="margin:0;">No sessions scheduled for this week.</p></div>'}
       </div>
     `;
   }
 
   function bindEvents() {
-    document.querySelectorAll('.week-seg').forEach(btn => {
+    ViewsToday.bindActivityEvents();
+
+    document.querySelectorAll('.week-seg, .week-arrow').forEach(btn => {
       btn.addEventListener('click', () => {
         const wk = parseInt(btn.dataset.week, 10);
         if (!Number.isFinite(wk)) return;

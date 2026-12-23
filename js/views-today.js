@@ -3,6 +3,7 @@ const ViewsToday = (() => {
 
   const ICONS = {
     log: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
+    edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="16 3 21 8 8 21 3 21 3 16 16 3"></polygon></svg>',
     move: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="17 1 21 5 17 9"></polyline><line x1="3" y1="5" x2="21" y2="5"></line><polyline points="7 23 3 19 7 15"></polyline><line x1="21" y1="19" x2="3" y2="19"></line></svg>',
     skip: '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
     undo: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>'
@@ -119,6 +120,99 @@ const ViewsToday = (() => {
     });
   }
 
+  let garminMessage = null; // survives the re-render after an import
+
+  // Accepts 35, 35.5, 35:00 (min:sec) or 1:05:00
+  function parseDuration(raw) {
+    const clean = (raw || '').trim().replace(',', '.');
+    if (!/^(\d+(\.\d+)?|(\d+:)?\d{1,3}:[0-5]\d)$/.test(clean)) return null;
+    const out = normalizeHms(clean);
+    return out && out !== '00:00:00' ? out : null;
+  }
+
+  function openActivitySheet(activity) {
+    const todayStr = MoveState.getTodayStr();
+    openSheet(
+      '<p class="eyebrow">' + (activity ? 'Edit Activity' : 'Add Activity') + '</p>' +
+      '<h2>Run</h2>' +
+      '<div class="field-group"><label class="field-label" for="act-date">Date</label>' +
+      '<input id="act-date" class="field-input" type="date" max="' + todayStr + '" value="' + esc(activity?.date || todayStr) + '" /></div>' +
+      '<div class="field-group"><label class="field-label" for="act-time">Time (minutes, or h:mm:ss)</label>' +
+      '<input id="act-time" class="field-input" type="text" placeholder="35 or 1:05:00" value="' + esc(activity?.duration || '') + '" /></div>' +
+      '<div class="field-group"><label class="field-label" for="act-dist">Distance in km (optional)</label>' +
+      '<input id="act-dist" class="field-input" type="text" inputmode="decimal" value="' + esc(activity?.distanceKm ?? '') + '" /></div>' +
+      '<div class="field-group"><label class="field-label" for="act-note">Note (optional)</label>' +
+      '<input id="act-note" class="field-input" type="text" value="' + esc(activity?.note || '') + '" /></div>' +
+      '<p id="act-error" class="muted hidden" role="alert"></p>' +
+      '<div class="btn-stack"><button id="confirm-act-btn" class="btn btn-sage" type="button">Save Run</button>' +
+      '<button id="cancel-act-btn" class="btn btn-ghost" type="button">Cancel</button></div>'
+    );
+
+    document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
+    document.getElementById('confirm-act-btn').addEventListener('click', async () => {
+      const date = document.getElementById('act-date').value;
+      const duration = parseDuration(document.getElementById('act-time').value);
+      const distRaw = document.getElementById('act-dist').value.trim().replace(',', '.');
+      const dist = distRaw ? Number(distRaw) : null;
+      const note = document.getElementById('act-note').value.trim();
+
+      let error = '';
+      if (!date) error = 'Choose a date.';
+      else if (date > todayStr) error = 'The date cannot be in the future.';
+      else if (!duration) error = 'Enter the time, for example 35 or 1:05:00.';
+      else if (dist !== null && !(dist > 0)) error = 'Distance must be a number, or left empty.';
+      if (error) {
+        const el = document.getElementById('act-error');
+        el.textContent = error;
+        el.classList.remove('hidden');
+        return;
+      }
+
+      const patch = { date, duration, distanceKm: dist, note };
+      if (activity) patch.id = activity.id;
+      await saveAndRefresh(patch);
+    });
+  }
+
+  // Shows the change straight away, then again once the upload has finished
+  async function saveAndRefresh(patch) {
+    const saving = MoveState.saveActivity(patch);
+    closeSheet();
+    window.MoveApp?.renderCurrentTab();
+    await saving;
+    window.MoveApp?.renderCurrentTab();
+  }
+
+  function renderAddedCard(activity, label) {
+    const summary = (activity.distanceKm ? activity.distanceKm + ' km · ' : '') + activity.duration;
+    return (
+      '<div class="card" style="padding:14px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
+      '<span class="eyebrow" style="margin:0;">' + esc(label) + '</span>' +
+      '<span class="badge badge-sage">Added</span></div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
+      '<span class="eyebrow" style="margin:0;">' + esc(activity.type) + '</span>' +
+      '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(summary) + '</span></div>' +
+      (activity.note ? '<p class="muted" style="margin:4px 0 0;">' + esc(activity.note) + '</p>' : '') +
+      '<div class="icon-action-row">' +
+      '<button type="button" class="icon-action-btn act-edit-btn" data-aid="' + esc(activity.id) + '">' + ICONS.edit + '<span>Edit</span></button>' +
+      '<button type="button" class="icon-action-btn act-delete-btn" data-aid="' + esc(activity.id) + '">' + ICONS.skip + '<span>Delete</span></button>' +
+      '</div></div>'
+    );
+  }
+
+  function bindActivityEvents() {
+    const find = (id) => MoveState.getActivities().find(a => a.id === id);
+    document.querySelectorAll('.act-edit-btn').forEach(btn => btn.addEventListener('click', () => {
+      const a = find(btn.dataset.aid);
+      if (a) openActivitySheet(a);
+    }));
+    document.querySelectorAll('.act-delete-btn').forEach(btn => btn.addEventListener('click', () => {
+      const a = find(btn.dataset.aid);
+      if (a && window.confirm('Delete this run?')) saveAndRefresh({ id: a.id, deleted: true });
+    }));
+  }
+
   function renderTodayActivityCard(workout, planTotalWeeks) {
     const badgeClass = workout.source === 'garmin' || workout.status === 'done'
       ? 'badge-sage'
@@ -153,28 +247,35 @@ const ViewsToday = (() => {
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
     const plan = st.plan;
-    const garminCard =
-      '<div class="card" style="padding:14px;"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">' +
-      '<div><p class="eyebrow" style="margin:0 0 3px;">Garmin Sync</p><span class="eyebrow" style="margin:0;">Import Garmin Extract</span></div>' +
-      '<label class="btn btn-secondary" for="garmin-csv-input" style="width:auto;flex:0 0 auto;min-height:38px;padding:6px 12px;font-size:12px;white-space:nowrap;">Upload CSV</label>' +
+    const message = garminMessage && Date.now() - garminMessage.at < 15000 ? garminMessage.text : '';
+    const actionRow =
+      '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
+      '<button id="add-activity-btn" type="button" class="btn btn-primary btn-compact-add">+ Add</button>' +
+      '<label class="btn btn-secondary btn-compact-add" for="garmin-csv-input">+ Garmin</label>' +
       '<input id="garmin-csv-input" type="file" accept=".csv,text/csv" class="hidden" /></div>' +
-      '<p id="garmin-upload-status" class="muted hidden" style="margin-top:8px;"></p></div>';
+      '<p id="garmin-upload-status" class="muted' + (message ? '' : ' hidden') + '" style="margin:0;text-align:right;">' + esc(message) + '</p>';
+    const addedToday = MoveState.getActivities().filter(a => a.date === todayStr);
+    const addedHtml = addedToday.map(a => renderAddedCard(a, 'Today · ' + a.date)).join('');
 
     if (!plan || !Array.isArray(plan.workouts)) {
-      return '<div class="card-ice" style="padding:14px;"><p class="eyebrow">Getting Started</p><h2 style="margin:0 0 6px;">Connect your data repo</h2>' +
-        '<div class="btn-stack"><button id="open-setup-cta" class="btn btn-primary" type="button">Connect move-data</button></div></div>' + garminCard;
+      const setupCard = '<div class="card-ice" style="padding:14px;"><p class="eyebrow">Getting Started</p><h2 style="margin:0 0 6px;">Connect your data repo</h2>' +
+        '<div class="btn-stack"><button id="open-setup-cta" class="btn btn-primary" type="button">Connect move-data</button></div></div>';
+      return actionRow + setupCard + addedHtml;
     }
 
     const todayWorkouts = plan.workouts.map(MoveState.resolveWorkout).filter(w => w.effectiveDate === todayStr);
     const heroHtml = todayWorkouts.length
       ? todayWorkouts.map(w => renderTodayActivityCard(w, plan.totalWeeks)).join('')
-      : '<div class="card" style="padding:14px;"><span class="eyebrow" style="margin:0 0 4px;">Today · ' + todayStr + '</span><p class="eyebrow" style="margin:0;">Rest Day</p></div>';
+      : addedToday.length ? '' : '<div class="card" style="padding:14px;"><span class="eyebrow" style="margin:0 0 4px;">Today · ' + todayStr + '</span><p class="eyebrow" style="margin:0;">Rest Day</p></div>';
 
-    return heroHtml + garminCard;
+    return actionRow + heroHtml + addedHtml;
   }
 
   function bindEvents() {
     document.getElementById('open-setup-cta')?.addEventListener('click', openTokenSheet);
+
+    document.getElementById('add-activity-btn')?.addEventListener('click', () => openActivitySheet());
+    bindActivityEvents();
 
     const csvInput = document.getElementById('garmin-csv-input');
     const statusEl = document.getElementById('garmin-upload-status');
@@ -196,7 +297,7 @@ const ViewsToday = (() => {
             MoveState.getState().garminActivities = parsed;
             MoveState.saveCache();
           }
-          if (statusEl) statusEl.textContent = 'Imported ' + (Array.isArray(parsed) ? parsed.length : 0) + ' runs.';
+          garminMessage = { text: 'Imported ' + (Array.isArray(parsed) ? parsed.length : 0) + ' runs.', at: Date.now() };
         }
         if (window.MoveApp) window.MoveApp.renderCurrentTab();
       } catch (err) {
@@ -227,5 +328,5 @@ const ViewsToday = (() => {
     }));
   }
 
-  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet };
+  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, renderAddedCard, bindActivityEvents };
 })();

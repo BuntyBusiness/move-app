@@ -84,6 +84,14 @@ html, body {
   background: var(--color-sage);
 }
 
+/* Sync status reads as plain text with a dot; still tappable */
+#sync-status-btn {
+  min-height: 44px;
+  padding-right: 0;
+  border: 0;
+  background: none;
+}
+
 /* Main Content Area */
 .screen-container {
   flex: 1;
