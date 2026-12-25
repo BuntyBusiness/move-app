@@ -1,6 +1,11 @@
 const MoveState = (() => {
   const CACHE_KEY = 'move_cache_v1';
   const PLAN_PATH = 'plans/palm-drive-hm-2026.json';
+  // Plans in date order. Each takes over the day after the one before has been raced.
+  const PLAN_SCHEDULE = [
+    { path: PLAN_PATH, raceDate: '2026-12-30' },
+    { path: 'plans/malta-hm-2027.json', raceDate: '2027-02-28' }
+  ];
   const EXTRA_PLANS_PATH = 'plans/extra-plans.json';
   const GARMIN_PATH = 'garmin/activities.json';
   // Activities added by hand (not part of a training plan)
@@ -212,7 +217,8 @@ const MoveState = (() => {
     try {
       const plan = state.plan;
       await GitHubSync.patchWithRetry(
-        PLAN_PATH,
+        // The file this plan was read from
+        state.planPath || PLAN_PATH,
         (fresh) => ({ ...(fresh || {}), ...plan }),
         'Update training plan'
       );
@@ -308,6 +314,8 @@ const MoveState = (() => {
 
   function estimateDistanceKm(workout, paces) {
     if (!workout) return 0;
+    // A distance written in the plan beats one worked out from the minutes
+    if (workout.distanceKm) return workout.distanceKm;
     if (workout.type === 'RACE') return workout.targetDistanceKm || 21.1;
     if (!workout.minutes) return workout.targetDistanceKm || 0;
     const p = paces || (state.plan && state.plan.paces) || { easyMinPerKm: 6.0, steadyMinPerKm: 5.75 };
@@ -529,13 +537,20 @@ const MoveState = (() => {
     // Upload anything left over from a failed save before reading
     await pushPending();
 
+    const today = getTodayStr();
+    const due = PLAN_SCHEDULE.find(p => p.raceDate >= today) || PLAN_SCHEDULE[PLAN_SCHEDULE.length - 1];
     const [planRes, garminRes] = await Promise.all([
-      GitHubSync.readJson(PLAN_PATH),
+      GitHubSync.readJson(due.path),
       GitHubSync.readJson(GARMIN_PATH)
     ]);
 
+    // A missing file keeps the plan already loaded
     if (planRes.data && !state.pending.plan) {
       state.plan = planRes.data;
+      state.planPath = due.path;
+    }
+    if (!state.plan && due.path !== PLAN_PATH) {
+      state.plan = (await GitHubSync.readJson(PLAN_PATH)).data;
     }
     if (garminRes.data && Array.isArray(garminRes.data.activities)) {
       state.garminActivities = garminRes.data.activities;

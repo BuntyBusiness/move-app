@@ -311,13 +311,11 @@ const ViewsToday = (() => {
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
     const plan = st.plan;
-    const message = notice && Date.now() - notice.at < 15000 ? notice.text : '';
     const actionRow =
       '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
       '<button id="add-activity-btn" type="button" class="btn btn-primary btn-compact-add">+ Add</button>' +
-      '<label class="btn btn-secondary btn-compact-add" for="garmin-csv-input">+ Garmin</label>' +
-      '<input id="garmin-csv-input" type="file" accept=".csv,text/csv" class="hidden" /></div>' +
-      '<p id="garmin-upload-status" class="muted' + (message ? '' : ' hidden') + '" style="margin:0;text-align:right;">' + esc(message) + '</p>';
+      '</div>';
+    // Garmin upload is hidden until it is redesigned (G1)
     const addedToday = MoveState.getActivities().filter(a => a.date === todayStr);
     const addedHtml = addedToday.map(a => renderAddedCard(a, 'Today · ' + a.date)).join('');
 

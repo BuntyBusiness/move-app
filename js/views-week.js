@@ -60,7 +60,7 @@ const ViewsWeek = (() => {
     if (!target) return null;
     const now = new Date();
     now.setHours(0, 0, 0, 0);
-    return Math.max(0, Math.round((target - now) / 86400000));
+    return Math.round((target - now) / 86400000);
   }
 
   function openEditPlanWorkoutSheet(workout) {
@@ -120,6 +120,7 @@ const ViewsWeek = (() => {
         }
         target.minutes = Number.isFinite(minsVal) ? minsVal : null;
         target.estimatedKm = Number.isFinite(kmVal) ? kmVal : target.estimatedKm;
+        if (target.distanceKm && Number.isFinite(kmVal)) target.distanceKm = kmVal;
         if (target.type === 'RACE') {
           target.targetDistanceKm = Number.isFinite(kmVal) ? kmVal : target.targetDistanceKm;
         }
@@ -177,10 +178,10 @@ const ViewsWeek = (() => {
               <h1 class="week-hero-title">${esc(plan.name)}</h1>
               <p class="week-hero-sub">${esc(subtitleParts.join(' · '))}</p>
             </div>
-            ${daysLeft !== null ? `
+            ${daysLeft !== null && daysLeft >= 0 ? `
               <div class="week-countdown">
-                <div class="week-countdown-num">${daysLeft}</div>
-                <div class="week-countdown-label">Days to go</div>
+                <div class="week-countdown-num">${daysLeft || 'Race'}</div>
+                <div class="week-countdown-label">${daysLeft === 0 ? 'Day' : daysLeft === 1 ? 'Day to go' : 'Days to go'}</div>
               </div>
             ` : ''}
           </div>

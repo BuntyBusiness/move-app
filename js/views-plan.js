@@ -322,7 +322,7 @@ const ViewsPlan = (() => {
           location: activePlan.location || 'Official Course',
           distance: activePlan.distance || '21.1 km',
           goalTime: activePlan.goalTime || '',
-          coursePreset: activePlan.coursePreset || 'palm-drive',
+          coursePreset: activePlan.coursePreset,
           notes: activePlan.notes || `${activePlan.totalWeeks}-week structured build with easy aerobic runs, threshold intervals, and progressive long runs.`
         }
       : null;
@@ -338,7 +338,10 @@ const ViewsPlan = (() => {
       ${primaryItem ? renderEventCard(primaryItem, true) : ''}
 
       <div style="display:flex;flex-direction:column;gap:10px;">
-        ${extraPlans.map(ev => renderEventCard(ev, false)).join('')}
+        ${extraPlans
+          // The active plan already has its own card above
+          .filter(ev => !activePlan || (ev.id !== activePlan.id && ev.raceDate !== activePlan.raceDate))
+          .map(ev => renderEventCard(ev, false)).join('')}
       </div>
 
       <div class="card" style="padding:14px;">
