@@ -9,6 +9,35 @@ const ViewsToday = (() => {
     undo: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>'
   };
 
+  const RUN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="14.5" cy="4.5" r="2"></circle><path d="M6 10.5l3.5-2.5 4 .5 2.5 4 3.5 1"></path><path d="M13.5 8.5l-3 6 4 3 -1 5"></path><path d="M10.5 14.5l-2.5 3.5H4"></path></svg>';
+
+  // Type of activity, shown with its icon. Only runs exist so far.
+  function typeLabel(type) {
+    return '<span class="eyebrow type-label">' + RUN_ICON + esc(type) + '</span>';
+  }
+
+  // Badge colour and words show the status only
+  function statusBadge(status) {
+    const [cls, text] = status === 'done' ? ['badge-sage', 'Done']
+      : status === 'skipped' ? ['badge-terra', 'Not Run']
+      : ['badge-ice', 'Planned'];
+    return '<span class="badge ' + cls + '">' + text + '</span>';
+  }
+
+  // Slim next-race line at the top of Today
+  function countdownStrip(plan) {
+    const days = plan?.raceDate ? MoveState.daysUntil(plan.raceDate) : null;
+    if (days === null || days < 0) return '';
+    const when = days === 0 ? 'Race day' : days === 1 ? '1 day to go' : days + ' days to go';
+    const week = ViewsWeek.getMondayWeekNumber(plan, { effectiveDate: MoveState.getTodayStr() });
+    const weekText = week >= 1 && week <= plan.totalWeeks ? 'Week ' + week + ' of ' + plan.totalWeeks : '';
+    return '<button id="countdown-strip" type="button" class="countdown-strip">' +
+      '<span class="countdown-race"><span class="countdown-name">' + esc(plan.name) + '</span>' +
+      '<span class="countdown-days">&nbsp;· ' + when + '</span></span>' +
+      (weekText ? '<span class="countdown-week">' + weekText + '</span>' : '') +
+      '</button>';
+  }
+
   function openSheet(html) {
     document.getElementById('sheet-content').innerHTML = html;
     document.getElementById('sheet-backdrop').classList.remove('hidden');
@@ -254,16 +283,13 @@ const ViewsToday = (() => {
 
   function renderAddedCard(activity, label) {
     const summary = (activity.distanceKm ? activity.distanceKm + ' km · ' : '') + activity.duration;
-    const badge = activity.status === 'done' ? ['badge-sage', 'Done']
-      : activity.status === 'skipped' ? ['badge-terra', 'Not Run']
-      : ['badge-ice', 'Planned'];
     return (
       '<div class="card" style="padding:14px;">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
       '<span class="eyebrow" style="margin:0;">' + esc(label) + '</span>' +
-      '<span class="badge ' + badge[0] + '">' + badge[1] + '</span></div>' +
+      statusBadge(activity.status) + '</div>' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
-      '<span class="eyebrow" style="margin:0;">' + esc(activity.type) + '</span>' +
+      typeLabel(activity.type) +
       '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(summary) + '</span></div>' +
       (activity.note ? '<p class="muted" style="margin:4px 0 0;">' + esc(activity.note) + '</p>' : '') +
       actionButtons('act', 'data-aid="' + esc(activity.id) + '"', activity.status) +
@@ -282,13 +308,7 @@ const ViewsToday = (() => {
     on('skip', a => saveAndRefresh({ id: a.id, status: a.status === 'skipped' ? 'planned' : 'skipped' }));
   }
 
-  function renderTodayActivityCard(workout, planTotalWeeks) {
-    const badgeClass = workout.source === 'garmin' || workout.status === 'done'
-      ? 'badge-sage'
-      : workout.status === 'skipped' ? 'badge-terra' : 'badge-ice';
-    const badgeText = workout.source === 'garmin'
-      ? 'Garmin'
-      : workout.status === 'done' ? 'Done' : workout.status === 'skipped' ? 'Not Run' : 'W' + workout.week + '/' + planTotalWeeks;
+  function renderTodayActivityCard(workout) {
     const targetSummary = workout.status === 'done'
       ? (workout.actualDistanceKm ?? workout.estimatedKm) + ' km' + (workout.actualDuration ? ' · ' + workout.actualDuration : '')
       : workout.minutes ? workout.minutes + ' min · ~' + workout.estimatedKm + ' km' : (workout.targetDistanceKm || 21.1) + ' km';
@@ -297,9 +317,9 @@ const ViewsToday = (() => {
       '<div class="card" style="padding:14px;">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
       '<span class="eyebrow" style="margin:0;">Today · ' + esc(workout.effectiveDate) + '</span>' +
-      '<span class="badge ' + badgeClass + '">' + badgeText + '</span></div>' +
+      statusBadge(workout.source === 'garmin' ? 'done' : workout.status) + '</div>' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
-      '<span class="eyebrow" style="margin:0;">' + esc(workout.type) + '</span>' +
+      typeLabel(workout.type) +
       '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(targetSummary) + '</span></div>' +
       (workout.details ? '<p class="muted" style="margin:4px 0 0;">' + esc(workout.details) + '</p>' : '') +
       actionButtons('today', 'data-wid="' + esc(workout.id) + '"', workout.status) +
@@ -327,14 +347,19 @@ const ViewsToday = (() => {
 
     const todayWorkouts = plan.workouts.map(MoveState.resolveWorkout).filter(w => w.effectiveDate === todayStr);
     const heroHtml = todayWorkouts.length
-      ? todayWorkouts.map(w => renderTodayActivityCard(w, plan.totalWeeks)).join('')
+      ? todayWorkouts.map(renderTodayActivityCard).join('')
       : addedToday.length ? '' : '<div class="card" style="padding:14px;"><span class="eyebrow" style="margin:0 0 4px;">Today · ' + todayStr + '</span><p class="eyebrow" style="margin:0;">Rest Day</p></div>';
 
-    return actionRow + heroHtml + addedHtml;
+    return countdownStrip(plan) + actionRow + heroHtml + addedHtml;
   }
 
   function bindEvents() {
     document.getElementById('open-setup-cta')?.addEventListener('click', openTokenSheet);
+    document.getElementById('countdown-strip')?.addEventListener('click', () => {
+      MoveState.getState().activeTab = 'plan';
+      MoveState.saveCache();
+      window.MoveApp?.renderCurrentTab();
+    });
 
     document.getElementById('add-activity-btn')?.addEventListener('click', () => openActivitySheet());
     bindActivityEvents();
@@ -394,5 +419,5 @@ const ViewsToday = (() => {
     }));
   }
 
-  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, renderAddedCard, bindActivityEvents };
+  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, renderAddedCard, bindActivityEvents, typeLabel, statusBadge };
 })();

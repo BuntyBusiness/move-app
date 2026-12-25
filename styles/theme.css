@@ -19,6 +19,11 @@
   --text-subtle: rgba(128, 50, 30, 0.52);
   --border-light: rgba(128, 50, 30, 0.14);
 
+  /* Frosted surfaces */
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-edge: rgba(255, 255, 255, 0.95);
+  --glass-shadow: 0 6px 20px rgba(128, 50, 30, 0.09);
+
   /* Compact Spacing Scale */
   --space-xs: 6px;
   --space-sm: 10px;

@@ -208,14 +208,6 @@ const ViewsWeek = (() => {
   }
 
   function renderWorkoutRow(w) {
-    const statusBadge = w.source === 'garmin'
-      ? '<span class="badge badge-sage">Garmin</span>'
-      : w.status === 'done'
-        ? '<span class="badge badge-sage">Done</span>'
-        : w.status === 'skipped'
-          ? '<span class="badge badge-terra">Not Run</span>'
-          : '<span class="badge badge-ice">Planned</span>';
-
     const dayLabel = getDayNameMonToSun(w.effectiveDate, w.day);
 
     const actualOrTarget = w.status === 'done'
@@ -228,10 +220,10 @@ const ViewsWeek = (() => {
       <div class="card" style="padding:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
           <span class="eyebrow" style="margin:0;">${esc(dayLabel)} · ${esc(w.effectiveDate)}</span>
-          ${statusBadge}
+          ${ViewsToday.statusBadge(w.source === 'garmin' ? 'done' : w.status)}
         </div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
-          <span class="eyebrow" style="margin:0;">${esc(w.type)}</span>
+          ${ViewsToday.typeLabel(w.type)}
           <span class="eyebrow" style="margin:0;white-space:nowrap;">${esc(actualOrTarget)}</span>
         </div>
         ${w.details ? `<p class="muted" style="margin:4px 0 0;">${esc(w.details)}</p>` : ''}
@@ -384,6 +376,7 @@ const ViewsWeek = (() => {
   return {
     render,
     bindEvents,
-    openEditPlanWorkoutSheet
+    openEditPlanWorkoutSheet,
+    getMondayWeekNumber
   };
 })();

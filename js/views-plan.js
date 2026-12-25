@@ -2,123 +2,6 @@ const ViewsPlan = (() => {
   const expandedIds = new Set();
   const esc = (v) => MoveState.escapeHtml(v);
 
-  const COURSE_PRESETS = {
-    'palm-drive': {
-      routeLabel: 'Loop / Out & Back',
-      routePoints: '12,50 28,22 65,16 112,24 128,44 92,52 46,48 12,50',
-      start: [12, 50],
-      finish: [16, 48],
-      elevGain: '+95 m',
-      elevPoints: [12, 18, 26, 22, 34, 42, 31, 24, 16, 12]
-    },
-    'malta': {
-      routeLabel: 'Point-to-Point',
-      routePoints: '12,18 36,24 58,36 84,34 108,44 128,48',
-      start: [12, 18],
-      finish: [128, 48],
-      elevGain: '-165 m net',
-      elevPoints: [54, 48, 39, 35, 38, 28, 22, 18, 14, 10]
-    },
-    'maggiore': {
-      routeLabel: 'Lakeside P2P',
-      routePoints: '14,52 24,38 44,34 68,26 94,22 126,14',
-      start: [14, 52],
-      finish: [126, 14],
-      elevGain: '+120 m',
-      elevPoints: [16, 20, 18, 25, 22, 28, 24, 19, 21, 17]
-    }
-  };
-
-  function detectPreset(item) {
-    if (item.coursePreset && COURSE_PRESETS[item.coursePreset]) {
-      return COURSE_PRESETS[item.coursePreset];
-    }
-    const title = (item.name || item.title || '').toLowerCase();
-    if (title.includes('malta')) return COURSE_PRESETS['malta'];
-    if (title.includes('maggiore')) return COURSE_PRESETS['maggiore'];
-    if (title.includes('palm')) return COURSE_PRESETS['palm-drive'];
-    return null;
-  }
-
-  function buildElevationSvg(elevPoints, gainLabel) {
-    const w = 140;
-    const h = 64;
-    const padX = 8;
-    const padTop = 10;
-    const padBottom = 12;
-    const usableW = w - padX * 2;
-    const usableH = h - padTop - padBottom;
-
-    const min = Math.min(...elevPoints);
-    const max = Math.max(...elevPoints);
-    const span = Math.max(1, max - min);
-
-    const coords = elevPoints.map((val, idx) => {
-      const x = padX + (idx / (elevPoints.length - 1)) * usableW;
-      const y = padTop + usableH - ((val - min) / span) * usableH;
-      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
-    });
-
-    const linePts = coords.map(([x, y]) => `${x},${y}`).join(' ');
-    const areaPts = `${padX},${h - padBottom} ${linePts} ${w - padX},${h - padBottom}`;
-
-    return `
-      <div class="course-box">
-        <div class="course-box-header">
-          <span class="course-box-title">Elevation</span>
-          <span class="course-box-meta">${gainLabel}</span>
-        </div>
-        <svg class="course-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Elevation profile ${gainLabel}">
-          <line x1="${padX}" y1="${h - padBottom}" x2="${w - padX}" y2="${h - padBottom}" stroke="rgba(25,28,26,0.12)" stroke-width="1" />
-          <polygon points="${areaPts}" fill="rgba(166, 180, 110, 0.32)" />
-          <polyline points="${linePts}" fill="none" stroke="#A6B46E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-          <text x="${padX}" y="${h - 2}" font-size="8" fill="rgba(25,28,26,0.55)">Start</text>
-          <text x="${w - padX}" y="${h - 2}" font-size="8" text-anchor="end" fill="rgba(25,28,26,0.55)">Finish</text>
-        </svg>
-      </div>
-    `;
-  }
-
-  function buildRouteSvg(preset) {
-    const w = 140;
-    const h = 64;
-    const [sx, sy] = preset.start;
-    const [fx, fy] = preset.finish;
-
-    return `
-      <div class="course-box">
-        <div class="course-box-header">
-          <span class="course-box-title">Route</span>
-          <span class="course-box-meta">${preset.routeLabel}</span>
-        </div>
-        <svg class="course-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Simplified route map">
-          <rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="8" fill="rgba(225, 245, 250, 0.55)" />
-          <polyline
-            points="${preset.routePoints}"
-            fill="none"
-            stroke="#80321E"
-            stroke-width="2.4"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-          <circle cx="${sx}" cy="${sy}" r="3.5" fill="#FFFFFF" stroke="#80321E" stroke-width="2" />
-          <circle cx="${fx}" cy="${fy}" r="3.5" fill="#A6B46E" stroke="#191C1A" stroke-width="1.2" />
-        </svg>
-      </div>
-    `;
-  }
-
-  function renderCourseVisuals(item) {
-    const preset = detectPreset(item);
-    if (!preset) return '';
-    return `
-      <div class="course-visuals">
-        ${buildRouteSvg(preset)}
-        ${buildElevationSvg(preset.elevPoints, preset.elevGain)}
-      </div>
-    `;
-  }
-
   function parseIsoDateLocal(dateStr) {
     if (!dateStr) return null;
     const parts = dateStr.split('-').map(Number);
@@ -151,7 +34,6 @@ const ViewsPlan = (() => {
         location: 'Mdina to Sliema, Malta',
         distance: '21.1 km',
         goalTime: 'Sub 2:05:00',
-        coursePreset: 'malta',
         notes: 'Net downhill from Mdina bastions to the Sliema waterfront promenade. Watch early quad load on the first 6 km descent.'
       },
       {
@@ -161,7 +43,6 @@ const ViewsPlan = (() => {
         location: 'Arona – Verbania, Italy',
         distance: '42.2 km',
         goalTime: 'Finish Strong',
-        coursePreset: 'maggiore',
         notes: 'Fast point-to-point lakeside course along Lake Maggiore via Stresa and Baveno with gentle rolling undulations.'
       }
     ];
@@ -291,17 +172,16 @@ const ViewsPlan = (() => {
           </button>
         </div>
 
-        ${isOpen ? `
+        ${isOpen && item.notes ? `
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(25,28,26,0.08);">
-            ${renderCourseVisuals(item)}
-            ${item.notes ? `<p class="muted" style="margin:0;">${esc(item.notes)}</p>` : ''}
+            <p class="muted" style="margin:0;">${esc(item.notes)}</p>
           </div>
         ` : ''}
 
-        ${!isPrimary ? `
+        ${!isPrimary && item.notes ? `
           <div style="margin-top:8px;">
             <button type="button" class="plan-text-action toggle-plan-details-btn" data-eid="${esc(id)}">
-              ${isOpen ? 'Hide Details ▲' : 'Show Course & Details ▼'}
+              ${isOpen ? 'Hide Details ▲' : 'Show Details ▼'}
             </button>
           </div>
         ` : ''}
@@ -322,7 +202,6 @@ const ViewsPlan = (() => {
           location: activePlan.location || 'Official Course',
           distance: activePlan.distance || '21.1 km',
           goalTime: activePlan.goalTime || '',
-          coursePreset: activePlan.coursePreset,
           notes: activePlan.notes || `${activePlan.totalWeeks}-week structured build with easy aerobic runs, threshold intervals, and progressive long runs.`
         }
       : null;
