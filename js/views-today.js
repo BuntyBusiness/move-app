@@ -13,15 +13,28 @@ const ViewsToday = (() => {
 
   const STRENGTH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12M17 6v12M7 12h10M3.5 9v6M20.5 9v6"></path></svg>';
 
+  const svg = (body) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + body + '</svg>';
+
+  // Everything that can be added by hand, in the order of the Type list.
+  // Plan runs have no entry here and get the runner.
+  const ACTIVITY_TYPES = {
+    run: { label: 'Run', icon: RUN_ICON },
+    walk: { label: 'Walk', icon: svg('<circle cx="13" cy="4" r="2"></circle><path d="M12.5 8L11 14l3 3 1 5M11 14l-2 8M12.5 8l-3.500 2.5V14M12.500 8l2 3.500 3 1"></path>') },
+    hike: { label: 'Hike', icon: svg('<path d="M2.500 19.500L9 7l4 7 2.500-4 6 9.500z"></path>') },
+    bike: { label: 'Bike', icon: svg('<circle cx="5.500" cy="16.500" r="4"></circle><circle cx="18.500" cy="16.500" r="4"></circle><path d="M5.500 16.500L9.500 9H16l2.500 7.500M9.500 9l3 7.500L16 9l-1-3h2.500M8 6.500h3"></path>') },
+    swim: { label: 'Swim', icon: svg('<circle cx="16.500" cy="7" r="2"></circle><path d="M5 12l5-4 4 5M2 16.500q2.500-2 5 0t5 0 5 0 5 0M2 20.500q2.500-2 5 0t5 0 5 0 5 0"></path>') },
+    strength: { label: 'Strength', icon: STRENGTH_ICON }
+  };
+
   // Type of activity, shown with its icon
   function typeLabel(type, kind) {
-    return '<span class="eyebrow type-label">' + (kind === 'strength' ? STRENGTH_ICON : RUN_ICON) + esc(type) + '</span>';
+    return '<span class="eyebrow type-label">' + (ACTIVITY_TYPES[kind]?.icon || RUN_ICON) + esc(type) + '</span>';
   }
 
   // Badge colour and words show the status only
   function statusBadge(status) {
     const [cls, text] = status === 'done' ? ['badge-sage', 'Done']
-      : status === 'skipped' ? ['badge-terra', 'Not Run']
+      : status === 'skipped' ? ['badge-terra', 'Not Done']
       : ['badge-ice', 'Planned'];
     return '<span class="badge ' + cls + '">' + text + '</span>';
   }
@@ -196,7 +209,7 @@ const ViewsToday = (() => {
   }
 
   const isStrength = (activity) => activity?.type === 'strength';
-  const activityNoun = (activity) => isStrength(activity) ? 'Session' : 'Run';
+  const activityNoun = (activity) => isStrength(activity) ? 'Session' : ACTIVITY_TYPES[activity?.type]?.label || 'Run';
 
   function noteField(value) {
     return '<div class="field-group"><label class="field-label" for="act-note">Note (optional)</label>' +
@@ -218,34 +231,63 @@ const ViewsToday = (() => {
     return { duration, note: document.getElementById('act-note').value.trim() };
   }
 
+  // Walk, hike, bike and swim: everything but the date is optional.
+  // Distance is always saved in km; swims are typed and shown in metres.
+  function otherFields(type, activity) {
+    const km = activity?.distanceKm;
+    const distance = km && type === 'swim' ? Math.round(km * 1000) : km ?? '';
+    return field('act-time', 'Time (minutes, or h:mm:ss) (optional)', activity?.duration || '', 'type="text"') +
+      field('act-dist', 'Distance in ' + (type === 'swim' ? 'metres' : 'km') + ' (optional)', distance, 'type="text" inputmode="decimal"') +
+      (type === 'hike' ? field('act-climb', 'Climb in metres (optional)', activity?.climbM ?? '', 'type="text" inputmode="numeric"') : '') +
+      field('act-note', 'Note (optional)', activity?.note || '', 'type="text"');
+  }
+
+  // Returns null (and shows why) if something typed cannot be read
+  function readOther(type) {
+    const text = (id) => document.getElementById(id)?.value.trim() || '';
+    const number = (id) => text(id) ? Number(text(id).replace(',', '.')) : null;
+    const duration = text('act-time') ? parseDuration(text('act-time')) : null;
+    const distance = number('act-dist');
+    const climbM = number('act-climb');
+    if (text('act-time') && !duration) showError('Time must look like 35 or 1:05:00, or be left empty.');
+    else if (distance !== null && !(distance > 0)) showError('Distance must be a number, or left empty.');
+    else if (climbM !== null && !(climbM >= 0)) showError('Climb must be a number, or left empty.');
+    else {
+      const distanceKm = distance !== null && type === 'swim' ? distance / 1000 : distance;
+      return { duration, distanceKm, note: text('act-note'), ...(type === 'hike' ? { climbM } : {}) };
+    }
+    return null;
+  }
+
   // Add (no activity given) or edit the details of an added activity
   function openActivitySheet(activity, newType) {
     const todayStr = MoveState.getTodayStr();
     const type = activity?.type || newType || 'run';
     const strength = type === 'strength';
-    const noun = strength ? 'Session' : 'Run';
-    const choice = (value, label) =>
-      '<button type="button" class="btn btn-compact-add type-choice ' + (type === value ? 'btn-primary' : 'btn-secondary') +
-      '" data-type="' + value + '" aria-pressed="' + (type === value) + '">' + label + '</button>';
+    const noun = activityNoun({ type });
+    const options = Object.entries(ACTIVITY_TYPES).map(([value, t]) =>
+      '<option value="' + value + '"' + (value === type ? ' selected' : '') + '>' + t.label + '</option>').join('');
     openSheet(
       '<p class="eyebrow">' + (activity ? 'Edit Activity' : 'Add Activity') + '</p>' +
-      (activity ? '<h2>' + (strength ? 'Strength' : 'Run') + '</h2>'
-        : '<div class="type-switch">' + choice('run', 'Run') + choice('strength', 'Strength') + '</div>') +
+      (activity ? '<h2>' + esc(ACTIVITY_TYPES[type]?.label || type) + '</h2>'
+        : '<div class="field-group"><label class="field-label" for="act-type">Type</label>' +
+          '<select id="act-type" class="field-input type-select">' + options + '</select></div>') +
       field('act-date', 'Date', activity?.date || todayStr, 'type="date"') +
       (strength
         ? field('act-name', 'Name (optional)', activity?.name || '', 'type="text" placeholder="Legs, Core"') +
           minutesField(activity) + noteField(activity?.note)
-        : timeAndDistanceFields(activity) +
-          field('act-note', 'Note (optional)', activity?.note || '', 'type="text"')) +
+        : type === 'run'
+          ? timeAndDistanceFields(activity) + field('act-note', 'Note (optional)', activity?.note || '', 'type="text"')
+          : otherFields(type, activity)) +
       sheetButtons('Save ' + noun, activity ? '<button id="delete-act-btn" class="btn btn-secondary" type="button">Delete ' + noun + '</button>' : '')
     );
 
-    // Switching type keeps the chosen date
-    document.querySelectorAll('.type-choice').forEach(btn => btn.addEventListener('click', () => {
-      const date = document.getElementById('act-date').value;
-      openActivitySheet(null, btn.dataset.type);
-      document.getElementById('act-date').value = date;
-    }));
+    // Changing type keeps the date, time and note already typed
+    document.getElementById('act-type')?.addEventListener('change', (e) => {
+      const kept = ['act-date', 'act-time', 'act-note'].map(id => [id, document.getElementById(id).value]);
+      openActivitySheet(null, e.target.value);
+      kept.forEach(([id, value]) => { document.getElementById(id).value = value; });
+    });
     document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
     document.getElementById('delete-act-btn')?.addEventListener('click', () => {
       if (window.confirm('Delete this ' + noun.toLowerCase() + '?')) saveAndRefresh({ id: activity.id, deleted: true });
@@ -253,12 +295,12 @@ const ViewsToday = (() => {
     document.getElementById('confirm-act-btn').addEventListener('click', async () => {
       const date = document.getElementById('act-date').value;
       if (!date) return showError('Choose a date.');
-      const values = strength ? readStrength() : readTimeAndDistance();
+      const values = strength ? readStrength() : type === 'run' ? readTimeAndDistance() : readOther(type);
       if (!values) return;
 
       const patch = { date, type, ...values };
       if (strength) patch.name = document.getElementById('act-name').value.trim();
-      else patch.note = document.getElementById('act-note').value.trim();
+      if (strength || type === 'run') patch.note = document.getElementById('act-note').value.trim();
       if (activity) patch.id = activity.id;
       // A back-dated new activity has happened; today's and future ones wait for Log
       else patch.status = date < todayStr ? 'done' : 'planned';
@@ -267,21 +309,23 @@ const ViewsToday = (() => {
   }
 
   function openActivityLogSheet(activity) {
+    const type = activity.type;
     const strength = isStrength(activity);
+    const run = type === 'run';
     openSheet(
       '<p class="eyebrow">Manual Check-In</p>' +
-      '<h2>Log ' + (strength ? 'Strength' : 'Run') + '</h2>' +
+      '<h2>Log ' + esc(ACTIVITY_TYPES[type]?.label || type) + '</h2>' +
       (strength ? minutesField(activity) + noteField(activity.note)
-        : timeAndDistanceFields(activity) +
-          field('act-pace', 'Avg Pace (optional)', activity.pace || '', 'type="text"')) +
+        : run ? timeAndDistanceFields(activity) + field('act-pace', 'Avg Pace (optional)', activity.pace || '', 'type="text"')
+        : otherFields(type, activity)) +
       sheetButtons('Save ' + activityNoun(activity) + ' as Done')
     );
 
     document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
     document.getElementById('confirm-act-btn').addEventListener('click', async () => {
-      const values = strength ? readStrength() : readTimeAndDistance();
+      const values = strength ? readStrength() : run ? readTimeAndDistance() : readOther(type);
       if (!values) return;
-      if (!strength) values.pace = document.getElementById('act-pace').value.trim() || null;
+      if (run) values.pace = document.getElementById('act-pace').value.trim() || null;
       await saveAndRefresh({ id: activity.id, ...values, status: 'done' });
     });
   }
@@ -328,7 +372,12 @@ const ViewsToday = (() => {
   }
 
   function renderAddedCard(activity, label) {
-    const summary = [activity.distanceKm ? activity.distanceKm + ' km' : '', activity.duration].filter(Boolean).join(' · ');
+    const km = activity.distanceKm;
+    const summary = [
+      !km ? '' : activity.type === 'swim' ? Math.round(km * 1000) + ' m' : km + ' km',
+      activity.climbM ? activity.climbM + ' m climb' : '',
+      activity.duration
+    ].filter(Boolean).join(' · ');
     const strength = isStrength(activity);
     return (
       '<div class="card" style="padding:14px;">' +
