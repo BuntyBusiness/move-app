@@ -717,3 +717,20 @@ textarea.field-input { resize: vertical; font-family: inherit; }
 .exercise-inputs { display: flex; gap: 8px; margin-top: 4px; }
 .exercise-inputs .field-group { flex: 1; min-width: 0; margin: 0; }
 .exercise-inputs .field-input { width: 100%; box-sizing: border-box; }
+
+/* Card buttons as plain text */
+.icon-action-btn,
+.icon-action-btn.is-done,
+.icon-action-btn.is-skipped { border: 0; background: transparent; box-shadow: none; min-height: 44px; }
+.icon-action-btn svg { display: none; }
+
+/* Session tick list */
+.session-section { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 12px; }
+.tick-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; }
+.tick-text { flex: 1; min-width: 0; }
+.ticks { display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: 144px; }
+.tick { width: 36px; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; }
+.tick::before { content: ''; display: block; width: 24px; height: 24px; margin: 0 auto; border-radius: 50%; border: 2px solid #A6B46E; }
+.tick.is-on::before { background: #A6B46E; }
+.edit-name { display: block; margin: 0; }
+.edit-name .field-input { width: 100%; box-sizing: border-box; }

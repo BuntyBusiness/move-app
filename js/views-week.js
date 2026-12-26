@@ -39,13 +39,15 @@ const ViewsWeek = (() => {
     return workout.week || 1;
   }
 
-  // "4 Jan – 10 Jan" for calendar weeks outside the plan
+  // "4–10 Jan", or "28 Dec – 3 Jan" across two months
   function getWeekRangeLabel(plan, weekNo) {
     const start = getMondayOfWeek(parseIsoDateLocal(plan.startDate || plan.workouts[0].date));
     start.setDate(start.getDate() + (weekNo - 1) * 7);
     const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
     const fmt = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-    return `${fmt(start)} – ${fmt(end)}`;
+    return start.getMonth() === end.getMonth()
+      ? `${start.getDate()}–${fmt(end)}`
+      : `${fmt(start)} – ${fmt(end)}`;
   }
 
   function getDayNameMonToSun(dateStr, fallbackDay) {
@@ -308,7 +310,7 @@ const ViewsWeek = (() => {
       ${renderPlanProgressHero(plan, resolvedAll, totalWeeks, currentWeek, selectedWeek)}
 
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 2px;">
-        <h2 style="margin:0;">${inPlan ? `Week ${selectedWeek}` : esc(getWeekRangeLabel(plan, selectedWeek))}</h2>
+        <h2 style="margin:0;">${esc(getWeekRangeLabel(plan, selectedWeek))}</h2>
         <div style="display:flex;align-items:center;gap:8px;">
           ${inPlan ? `<span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>` : ''}
           ${showArrows ? arrow(-1, '‹', 'Previous week') + arrow(1, '›', 'Next week') : ''}

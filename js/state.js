@@ -34,6 +34,8 @@ const MoveState = (() => {
 
   if (!Array.isArray(state.activities)) state.activities = [];
   if (!state.pending.activities) state.pending.activities = {};
+  // Sets ticked off during a session, kept on this device only
+  if (!state.ticks) state.ticks = {};
 
   // The Week tab opens on the current week each time the app starts
   state.selectedWeek = null;
@@ -417,7 +419,8 @@ const MoveState = (() => {
         minutes: plan.minutes,
         status: log?.status === 'done' || log?.status === 'skipped' ? log.status : 'planned',
         log,
-        exercises: (plan.routines[`${place}-${session.routine}`] || [])
+        // Exercises edited for this day replace the routine
+        exercises: log?.exercisePlan || (plan.routines[`${place}-${session.routine}`] || [])
           .map(e => ({ ...e, sets: e.sets === 'build' ? buildSets : e.sets }))
       };
     });

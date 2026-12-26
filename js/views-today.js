@@ -338,7 +338,10 @@ const ViewsToday = (() => {
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
       typeLabel(strength ? activity.name || 'Strength' : activity.type, activity.type) +
       '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(summary) + '</span></div>' +
-      (activity.note ? '<p class="muted" style="margin:4px 0 0;white-space:pre-line;">' + esc(activity.note) + '</p>' : '') +
+      // Strength notes stay behind "View session" to keep the card short
+      (!activity.note ? ''
+        : strength ? '<button type="button" class="session-open act-view-btn muted" data-aid="' + esc(activity.id) + '">View session ›</button>'
+        : '<p class="muted" style="margin:4px 0 0;white-space:pre-line;">' + esc(activity.note) + '</p>') +
       actionButtons('act', 'data-aid="' + esc(activity.id) + '"', activity.status) +
       '</div>'
     );
@@ -350,6 +353,7 @@ const ViewsToday = (() => {
       if (a) handler(a);
     }));
     on('log', openActivityLogSheet);
+    on('view', a => ViewsStrength.openNoteSheet(a));
     on('edit', openActivitySheet);
     on('move', openActivityMoveSheet);
     on('skip', a => saveAndRefresh({ id: a.id, status: a.status === 'skipped' ? 'planned' : 'skipped' }));
@@ -469,5 +473,5 @@ const ViewsToday = (() => {
     }));
   }
 
-  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, renderAddedCard, bindActivityEvents, typeLabel, statusBadge };
+  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, openActivityLogSheet, renderAddedCard, bindActivityEvents, typeLabel, statusBadge };
 })();
