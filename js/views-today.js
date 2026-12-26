@@ -11,9 +11,11 @@ const ViewsToday = (() => {
 
   const RUN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="14.5" cy="4.5" r="2"></circle><path d="M6 10.5l3.5-2.5 4 .5 2.5 4 3.5 1"></path><path d="M13.5 8.5l-3 6 4 3 -1 5"></path><path d="M10.5 14.5l-2.5 3.5H4"></path></svg>';
 
-  // Type of activity, shown with its icon. Only runs exist so far.
-  function typeLabel(type) {
-    return '<span class="eyebrow type-label">' + RUN_ICON + esc(type) + '</span>';
+  const STRENGTH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12M17 6v12M7 12h10M3.5 9v6M20.5 9v6"></path></svg>';
+
+  // Type of activity, shown with its icon
+  function typeLabel(type, kind) {
+    return '<span class="eyebrow type-label">' + (kind === 'strength' ? STRENGTH_ICON : RUN_ICON) + esc(type) + '</span>';
   }
 
   // Badge colour and words show the status only
@@ -193,67 +195,111 @@ const ViewsToday = (() => {
     return null;
   }
 
-  // Add (no activity given) or edit the details of an added run
-  function openActivitySheet(activity) {
+  const isStrength = (activity) => activity?.type === 'strength';
+  const activityNoun = (activity) => isStrength(activity) ? 'Session' : 'Run';
+
+  function noteField(value) {
+    return '<div class="field-group"><label class="field-label" for="act-note">Note (optional)</label>' +
+      '<textarea id="act-note" class="field-input" rows="4">' + esc(value || '') + '</textarea></div>';
+  }
+
+  function minutesField(activity) {
+    return field('act-time', 'Time in minutes (optional)', activity?.duration || '', 'type="text" placeholder="45"');
+  }
+
+  // Empty is allowed for strength; null means the entry could not be read
+  function readStrength() {
+    const raw = document.getElementById('act-time').value.trim();
+    const duration = raw ? parseDuration(raw) : null;
+    if (raw && !duration) {
+      showError('Time must be a number of minutes, or left empty.');
+      return null;
+    }
+    return { duration, note: document.getElementById('act-note').value.trim() };
+  }
+
+  // Add (no activity given) or edit the details of an added activity
+  function openActivitySheet(activity, newType) {
     const todayStr = MoveState.getTodayStr();
+    const type = activity?.type || newType || 'run';
+    const strength = type === 'strength';
+    const noun = strength ? 'Session' : 'Run';
+    const choice = (value, label) =>
+      '<button type="button" class="btn btn-compact-add type-choice ' + (type === value ? 'btn-primary' : 'btn-secondary') +
+      '" data-type="' + value + '" aria-pressed="' + (type === value) + '">' + label + '</button>';
     openSheet(
       '<p class="eyebrow">' + (activity ? 'Edit Activity' : 'Add Activity') + '</p>' +
-      '<h2>Run</h2>' +
+      (activity ? '<h2>' + (strength ? 'Strength' : 'Run') + '</h2>'
+        : '<div class="type-switch">' + choice('run', 'Run') + choice('strength', 'Strength') + '</div>') +
       field('act-date', 'Date', activity?.date || todayStr, 'type="date"') +
-      timeAndDistanceFields(activity) +
-      field('act-note', 'Note (optional)', activity?.note || '', 'type="text"') +
-      sheetButtons('Save Run', activity ? '<button id="delete-act-btn" class="btn btn-secondary" type="button">Delete Run</button>' : '')
+      (strength
+        ? field('act-name', 'Name (optional)', activity?.name || '', 'type="text" placeholder="Legs, Core"') +
+          minutesField(activity) + noteField(activity?.note)
+        : timeAndDistanceFields(activity) +
+          field('act-note', 'Note (optional)', activity?.note || '', 'type="text"')) +
+      sheetButtons('Save ' + noun, activity ? '<button id="delete-act-btn" class="btn btn-secondary" type="button">Delete ' + noun + '</button>' : '')
     );
 
+    // Switching type keeps the chosen date
+    document.querySelectorAll('.type-choice').forEach(btn => btn.addEventListener('click', () => {
+      const date = document.getElementById('act-date').value;
+      openActivitySheet(null, btn.dataset.type);
+      document.getElementById('act-date').value = date;
+    }));
     document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
     document.getElementById('delete-act-btn')?.addEventListener('click', () => {
-      if (window.confirm('Delete this run?')) saveAndRefresh({ id: activity.id, deleted: true });
+      if (window.confirm('Delete this ' + noun.toLowerCase() + '?')) saveAndRefresh({ id: activity.id, deleted: true });
     });
     document.getElementById('confirm-act-btn').addEventListener('click', async () => {
       const date = document.getElementById('act-date').value;
       if (!date) return showError('Choose a date.');
-      const values = readTimeAndDistance();
+      const values = strength ? readStrength() : readTimeAndDistance();
       if (!values) return;
 
-      const patch = { date, ...values, note: document.getElementById('act-note').value.trim() };
+      const patch = { date, type, ...values };
+      if (strength) patch.name = document.getElementById('act-name').value.trim();
+      else patch.note = document.getElementById('act-note').value.trim();
       if (activity) patch.id = activity.id;
-      // A back-dated new run has happened; today's and future ones wait for Log
+      // A back-dated new activity has happened; today's and future ones wait for Log
       else patch.status = date < todayStr ? 'done' : 'planned';
       await saveAndRefresh(patch);
     });
   }
 
   function openActivityLogSheet(activity) {
+    const strength = isStrength(activity);
     openSheet(
       '<p class="eyebrow">Manual Check-In</p>' +
-      '<h2>Log Run</h2>' +
-      timeAndDistanceFields(activity) +
-      field('act-pace', 'Avg Pace (optional)', activity.pace || '', 'type="text"') +
-      sheetButtons('Save Run as Done')
+      '<h2>Log ' + (strength ? 'Strength' : 'Run') + '</h2>' +
+      (strength ? minutesField(activity) + noteField(activity.note)
+        : timeAndDistanceFields(activity) +
+          field('act-pace', 'Avg Pace (optional)', activity.pace || '', 'type="text"')) +
+      sheetButtons('Save ' + activityNoun(activity) + ' as Done')
     );
 
     document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
     document.getElementById('confirm-act-btn').addEventListener('click', async () => {
-      const values = readTimeAndDistance();
+      const values = strength ? readStrength() : readTimeAndDistance();
       if (!values) return;
-      const pace = document.getElementById('act-pace').value.trim();
-      await saveAndRefresh({ id: activity.id, ...values, pace: pace || null, status: 'done' });
+      if (!strength) values.pace = document.getElementById('act-pace').value.trim() || null;
+      await saveAndRefresh({ id: activity.id, ...values, status: 'done' });
     });
   }
 
   function openActivityMoveSheet(activity) {
+    const noun = activityNoun(activity);
     openSheet(
-      '<p class="eyebrow">Reschedule Run</p>' +
-      '<h2>Move Run</h2>' +
+      '<p class="eyebrow">Reschedule ' + noun + '</p>' +
+      '<h2>Move ' + noun + '</h2>' +
       field('act-date', 'New Date', activity.date, 'type="date"') +
-      sheetButtons('Move Run')
+      sheetButtons('Move ' + noun)
     );
 
     document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
     document.getElementById('confirm-act-btn').addEventListener('click', async () => {
       const date = document.getElementById('act-date').value;
       if (!date) return showError('Choose a date.');
-      // As for plan runs, a moved run is unlogged on its new date
+      // As for plan runs, a moved activity is unlogged on its new date
       await saveAndRefresh({ id: activity.id, date, status: 'planned' });
     });
   }
@@ -282,16 +328,17 @@ const ViewsToday = (() => {
   }
 
   function renderAddedCard(activity, label) {
-    const summary = (activity.distanceKm ? activity.distanceKm + ' km · ' : '') + activity.duration;
+    const summary = [activity.distanceKm ? activity.distanceKm + ' km' : '', activity.duration].filter(Boolean).join(' · ');
+    const strength = isStrength(activity);
     return (
       '<div class="card" style="padding:14px;">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">' +
       '<span class="eyebrow" style="margin:0;">' + esc(label) + '</span>' +
       statusBadge(activity.status) + '</div>' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
-      typeLabel(activity.type) +
+      typeLabel(strength ? activity.name || 'Strength' : activity.type, activity.type) +
       '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(summary) + '</span></div>' +
-      (activity.note ? '<p class="muted" style="margin:4px 0 0;">' + esc(activity.note) + '</p>' : '') +
+      (activity.note ? '<p class="muted" style="margin:4px 0 0;white-space:pre-line;">' + esc(activity.note) + '</p>' : '') +
       actionButtons('act', 'data-aid="' + esc(activity.id) + '"', activity.status) +
       '</div>'
     );
@@ -337,7 +384,9 @@ const ViewsToday = (() => {
       '</div>';
     // Garmin upload is hidden until it is redesigned (G1)
     const addedToday = MoveState.getActivities().filter(a => a.date === todayStr);
-    const addedHtml = addedToday.map(a => renderAddedCard(a, 'Today · ' + a.date)).join('');
+    const strengthToday = MoveState.getStrengthSessions().filter(s => s.effectiveDate === todayStr);
+    const addedHtml = strengthToday.map(s => ViewsStrength.renderCard(s, 'Today · ' + todayStr)).join('') +
+      addedToday.map(a => renderAddedCard(a, 'Today · ' + a.date)).join('');
 
     if (!plan || !Array.isArray(plan.workouts)) {
       const setupCard = '<div class="card-ice" style="padding:14px;"><p class="eyebrow">Getting Started</p><h2 style="margin:0 0 6px;">Connect your data repo</h2>' +
@@ -348,7 +397,7 @@ const ViewsToday = (() => {
     const todayWorkouts = plan.workouts.map(MoveState.resolveWorkout).filter(w => w.effectiveDate === todayStr);
     const heroHtml = todayWorkouts.length
       ? todayWorkouts.map(renderTodayActivityCard).join('')
-      : addedToday.length ? '' : '<div class="card" style="padding:14px;"><span class="eyebrow" style="margin:0 0 4px;">Today · ' + todayStr + '</span><p class="eyebrow" style="margin:0;">Rest Day</p></div>';
+      : addedHtml ? '' : '<div class="card" style="padding:14px;"><span class="eyebrow" style="margin:0 0 4px;">Today · ' + todayStr + '</span><p class="eyebrow" style="margin:0;">Rest Day</p></div>';
 
     return countdownStrip(plan) + actionRow + heroHtml + addedHtml;
   }
@@ -363,6 +412,7 @@ const ViewsToday = (() => {
 
     document.getElementById('add-activity-btn')?.addEventListener('click', () => openActivitySheet());
     bindActivityEvents();
+    ViewsStrength.bindEvents();
 
     const csvInput = document.getElementById('garmin-csv-input');
     const statusEl = document.getElementById('garmin-upload-status');
@@ -419,5 +469,5 @@ const ViewsToday = (() => {
     }));
   }
 
-  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, renderAddedCard, bindActivityEvents, typeLabel, statusBadge };
+  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, renderAddedCard, bindActivityEvents, typeLabel, statusBadge };
 })();

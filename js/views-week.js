@@ -268,7 +268,9 @@ const ViewsWeek = (() => {
     const currentWeek = getMondayWeekNumber(plan, { effectiveDate: MoveState.getTodayStr() });
     const selectedWeek = st.selectedWeek ?? currentWeek;
     const activities = MoveState.getActivities().map(a => ({ ...a, week: getMondayWeekNumber(plan, { effectiveDate: a.date }) }));
-    const usedWeeks = [currentWeek, ...activities.map(a => a.week)];
+    const strength = MoveState.getStrengthSessions()
+      .map(s => ({ ...s, week: getMondayWeekNumber(plan, s) }));
+    const usedWeeks = [currentWeek, ...activities.map(a => a.week), ...strength.map(s => s.week)];
     const firstWeek = Math.min(1, ...usedWeeks);
     const lastWeek = Math.max(totalWeeks, ...usedWeeks);
     const inPlan = selectedWeek >= 1 && selectedWeek <= totalWeeks;
@@ -292,6 +294,10 @@ const ViewsWeek = (() => {
 
     const rows = [
       ...weekWorkouts.map(w => ({ date: w.effectiveDate, html: renderWorkoutRow(w) })),
+      ...strength.filter(s => s.week === selectedWeek).map(s => ({
+        date: s.effectiveDate,
+        html: ViewsStrength.renderCard(s, `${getDayNameMonToSun(s.effectiveDate)} · ${s.effectiveDate}`)
+      })),
       ...activities.filter(a => a.week === selectedWeek).map(a => ({
         date: a.date,
         html: ViewsToday.renderAddedCard(a, `${getDayNameMonToSun(a.date)} · ${a.date}`)
@@ -319,6 +325,7 @@ const ViewsWeek = (() => {
 
   function bindEvents() {
     ViewsToday.bindActivityEvents();
+    ViewsStrength.bindEvents();
 
     document.querySelectorAll('.week-seg, .week-arrow').forEach(btn => {
       btn.addEventListener('click', () => {

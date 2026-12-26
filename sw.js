@@ -1,4 +1,4 @@
-const CACHE_NAME = 'move-app-shell-v1';
+const CACHE_NAME = 'move-app-shell-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   './js/github-sync.js',
   './js/state.js',
   './js/garmin-parser.js',
+  './js/views-strength.js',
   './js/views-today.js',
   './js/views-week.js',
   './js/views-plan.js',

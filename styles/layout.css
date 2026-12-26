@@ -705,3 +705,15 @@ body, .app-shell { background: transparent; }
 .countdown-name { overflow: hidden; text-overflow: ellipsis; }
 .countdown-days { flex-shrink: 0; }
 .countdown-week { color: var(--text-muted); white-space: nowrap; }
+
+/* Strength sessions */
+.type-switch { display: flex; gap: 8px; margin-bottom: 14px; }
+.type-switch .btn { flex: 1; }
+textarea.field-input { resize: vertical; font-family: inherit; }
+.session-open { display: block; width: 100%; padding: 4px 0 0; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.session-list { margin: 0 0 14px; padding-left: 18px; }
+.session-list li { margin-bottom: 6px; }
+.exercise-block { margin-bottom: 14px; }
+.exercise-inputs { display: flex; gap: 8px; margin-top: 4px; }
+.exercise-inputs .field-group { flex: 1; min-width: 0; margin: 0; }
+.exercise-inputs .field-input { width: 100%; box-sizing: border-box; }

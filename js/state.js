@@ -7,6 +7,7 @@ const MoveState = (() => {
     { path: 'plans/malta-hm-2027.json', raceDate: '2027-02-28' }
   ];
   const EXTRA_PLANS_PATH = 'plans/extra-plans.json';
+  const STRENGTH_PATH = 'plans/strength.json';
   const GARMIN_PATH = 'garmin/activities.json';
   // Activities added by hand (not part of a training plan)
   const ACTIVITIES_PATH = 'activities/added.json';
@@ -399,6 +400,40 @@ const MoveState = (() => {
     };
   }
 
+  // Planned strength sessions. Gym or kettlebell, and the set count, follow the day it is done.
+  function getStrengthSessions() {
+    const plan = state.strength;
+    if (!plan || !Array.isArray(plan.sessions)) return [];
+    return plan.sessions.map(session => {
+      const log = getLog(session.id);
+      const effectiveDate = log?.movedToDate || session.date;
+      const place = effectiveDate >= plan.kettlebellFrom ? 'kb' : 'gym';
+      const buildSets = plan.buildSets[effectiveDate >= plan.fullSetsFrom ? 1 : 0];
+      return {
+        ...session,
+        name: `Strength ${session.routine.toUpperCase()}`,
+        effectiveDate,
+        place,
+        minutes: plan.minutes,
+        status: log?.status === 'done' || log?.status === 'skipped' ? log.status : 'planned',
+        log,
+        exercises: (plan.routines[`${place}-${session.routine}`] || [])
+          .map(e => ({ ...e, sets: e.sets === 'build' ? buildSets : e.sets }))
+      };
+    });
+  }
+
+  // What was entered for an exercise the last time it was done
+  function lastExercise(key) {
+    let best = null;
+    getStrengthSessions().forEach(s => {
+      if (s.status !== 'done') return;
+      const found = (s.log.exercises || []).find(e => e.key === key);
+      if (found && (!best || s.effectiveDate >= best.date)) best = { ...found, date: s.effectiveDate };
+    });
+    return best;
+  }
+
   function getCurrentWeekNumber() {
     if (!state.plan || !state.plan.workouts.length) return 1;
     const today = getTodayStr();
@@ -514,6 +549,8 @@ const MoveState = (() => {
   function getLogWeekKeys() {
     const keys = new Set([getIsoWeekKey(getTodayStr())]);
     const dates = (state.plan?.workouts || []).map(w => w.date).filter(Boolean);
+    const strengthDates = (state.strength?.sessions || []).map(s => s.date);
+    strengthDates.forEach(d => keys.add(getIsoWeekKey(d)));
     if (state.plan?.startDate) dates.push(state.plan.startDate);
     if (state.plan?.raceDate) dates.push(state.plan.raceDate);
     if (dates.length) {
@@ -563,6 +600,13 @@ const MoveState = (() => {
       }
     } catch {
       // Keep cached extra plans if not created yet
+    }
+
+    try {
+      const strengthRes = await GitHubSync.readJson(STRENGTH_PATH);
+      if (strengthRes.data?.sessions) state.strength = strengthRes.data;
+    } catch {
+      // Keep the cached strength plan if offline
     }
 
     try {
@@ -643,6 +687,8 @@ const MoveState = (() => {
     saveWorkoutLog,
     getLog,
     getActivities,
+    getStrengthSessions,
+    lastExercise,
     saveActivity,
     hasPending,
     escapeHtml
