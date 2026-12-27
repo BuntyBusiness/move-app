@@ -36,6 +36,9 @@ const MoveState = (() => {
   if (!state.pending.activities) state.pending.activities = {};
   // Sets ticked off during a session, kept on this device only
   if (!state.ticks) state.ticks = {};
+  // Training plans already raced, keyed by file, and edits to them not yet uploaded
+  if (!state.pastPlans) state.pastPlans = {};
+  if (!state.pending.pastPlans) state.pending.pastPlans = {};
 
   // The Week tab opens on the current week each time the app starts
   state.selectedWeek = null;
@@ -48,7 +51,7 @@ const MoveState = (() => {
 
   function hasPending() {
     const p = state.pending;
-    return Boolean(p.plan || p.extraPlans || Object.keys(p.logs).length || Object.keys(p.activities).length);
+    return Boolean(p.plan || p.extraPlans || Object.keys(p.logs).length || Object.keys(p.activities).length || Object.keys(p.pastPlans).length);
   }
 
   function getTodayStr() {
@@ -198,6 +201,8 @@ const MoveState = (() => {
 
   async function saveExtraPlans(plansList) {
     state.extraPlans = Array.isArray(plansList) ? plansList : [];
+    // An empty list now means "all deleted", not "never saved"
+    state.extraPlansStored = true;
     const online = Boolean(GitHubSync.getCreds()?.token);
     if (online) state.pending.extraPlans = true;
     saveCache();
@@ -247,6 +252,27 @@ const MoveState = (() => {
 
   async function savePlanWorkouts(workouts) {
     await savePlan({ workouts: Array.isArray(workouts) ? workouts : [] });
+  }
+
+  async function pushPastPlan(path) {
+    const changes = state.pending.pastPlans[path];
+    if (!changes) return;
+    try {
+      await GitHubSync.patchWithRetry(path, (fresh) => ({ ...(fresh || {}), ...changes }), 'Update past plan');
+      if (state.pending.pastPlans[path] === changes) delete state.pending.pastPlans[path];
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Past plan not synced:', err.message);
+    }
+    saveCache();
+  }
+
+  async function savePastPlan(path, changes) {
+    state.pastPlans[path] = { ...state.pastPlans[path], ...changes };
+    const online = Boolean(GitHubSync.getCreds()?.token);
+    if (online) state.pending.pastPlans[path] = { ...state.pending.pastPlans[path], ...changes };
+    saveCache();
+    if (online) await pushPastPlan(path);
   }
 
   async function importGarminActivities(activities) {
@@ -543,6 +569,9 @@ const MoveState = (() => {
     }
     if (state.pending.plan) await pushPlan();
     if (state.pending.extraPlans) await pushExtraPlans();
+    for (const path of Object.keys(state.pending.pastPlans)) {
+      await pushPastPlan(path);
+    }
     for (const workoutId of Object.keys(state.pending.logs)) {
       await pushLog(workoutId);
     }
@@ -554,6 +583,8 @@ const MoveState = (() => {
     const dates = (state.plan?.workouts || []).map(w => w.date).filter(Boolean);
     const strengthDates = (state.strength?.sessions || []).map(s => s.date);
     strengthDates.forEach(d => keys.add(getIsoWeekKey(d)));
+    Object.values(state.pastPlans).forEach(plan =>
+      (plan.workouts || []).forEach(w => { if (w.date) keys.add(getIsoWeekKey(w.date)); }));
     if (state.plan?.startDate) dates.push(state.plan.startDate);
     if (state.plan?.raceDate) dates.push(state.plan.raceDate);
     if (dates.length) {
@@ -600,6 +631,7 @@ const MoveState = (() => {
       const extraRes = await GitHubSync.readJson(EXTRA_PLANS_PATH);
       if (!state.pending.extraPlans && Array.isArray(extraRes.data?.plans)) {
         state.extraPlans = extraRes.data.plans;
+        state.extraPlansStored = true;
       }
     } catch {
       // Keep cached extra plans if not created yet
@@ -621,6 +653,16 @@ const MoveState = (() => {
     } catch {
       // Keep cached activities if offline
     }
+
+    // Plans already raced stay readable on the Plan tab
+    await Promise.all(PLAN_SCHEDULE.filter(p => p.raceDate < today && p.path !== due.path).map(async (p) => {
+      try {
+        const res = await GitHubSync.readJson(p.path);
+        if (res.data) state.pastPlans[p.path] = { ...res.data, ...state.pending.pastPlans[p.path] };
+      } catch {
+        // Keep the cached copy if offline
+      }
+    }));
 
     // Load weekly log files
     await Promise.all(getLogWeekKeys().map(async (wkKey) => {
@@ -670,6 +712,8 @@ const MoveState = (() => {
   }
 
   return {
+    PLAN_SCHEDULE,
+    savePastPlan,
     getState,
     getTodayStr,
     getIsoWeekKey,

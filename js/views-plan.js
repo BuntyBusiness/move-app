@@ -1,29 +1,11 @@
 const ViewsPlan = (() => {
-  const expandedIds = new Set();
   const esc = (v) => MoveState.escapeHtml(v);
 
-  function parseIsoDateLocal(dateStr) {
-    if (!dateStr) return null;
-    const parts = dateStr.split('-').map(Number);
-    if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
-    return new Date(parts[0], parts[1] - 1, parts[2]);
-  }
-
   function daysUntil(dateStr) {
-    const target = parseIsoDateLocal(dateStr);
-    if (!target) return null;
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    return Math.round((target - now) / 86400000);
+    return dateStr ? MoveState.daysUntil(dateStr) : null;
   }
 
-  function formatCountdown(days) {
-    if (days === null || Number.isNaN(days)) return '';
-    if (days < 0) return 'Completed';
-    if (days === 0) return 'Race Day!';
-    if (days === 1) return '1 day to go';
-    return `${days} days to go`;
-  }
+  const isPast = (item) => Boolean(item.raceDate) && item.raceDate < MoveState.getTodayStr();
 
   function getDefaultEvents() {
     return [
@@ -48,163 +30,239 @@ const ViewsPlan = (() => {
     ];
   }
 
-  function getPlansList() {
+  // Races saved by hand; the starter list applies only until something has been saved
+  function getSavedEvents() {
     const st = MoveState.getState();
-    if (Array.isArray(st.extraPlans) && st.extraPlans.length) {
-      return st.extraPlans;
-    }
-    return getDefaultEvents();
+    const list = Array.isArray(st.extraPlans) ? st.extraPlans : [];
+    return st.extraPlansStored || list.length ? list : getDefaultEvents();
   }
 
-  function openPlanEditorSheet(item, isPrimary = false) {
-    const existing = item || {};
+  // Details of a race that has a training plan file
+  function fromPlan(plan, saved) {
+    const meta = plan.eventMeta || {};
+    const km = plan.raceDistanceKm ? `${Math.round(plan.raceDistanceKm * 10) / 10} km` : '';
+    return {
+      id: plan.id || plan.name,
+      name: plan.name,
+      raceDate: plan.raceDate,
+      location: plan.location || meta.location || saved?.location || '',
+      distance: plan.distance || saved?.distance || km,
+      goalTime: plan.goalTime || saved?.goalTime || '',
+      notes: plan.notes || meta.notes || saved?.notes || ''
+    };
+  }
+
+  // Every race once: training plan files first, then hand-saved races on other dates
+  function getRaces() {
+    const st = MoveState.getState();
+    const saved = getSavedEvents();
+    const races = [];
+    const addPlan = (plan, extra) => {
+      if (!plan || !plan.raceDate || races.some(r => r.raceDate === plan.raceDate)) return;
+      const match = saved.find(e => e.raceDate === plan.raceDate);
+      races.push({ ...fromPlan(plan, match), plan, ...extra });
+    };
+    addPlan(st.plan, { active: true });
+    MoveState.PLAN_SCHEDULE.forEach(p => addPlan(st.pastPlans[p.path], { path: p.path }));
+    saved.forEach(e => {
+      if (!races.some(r => r.id === e.id || (r.plan && r.raceDate === e.raceDate))) races.push({ ...e, saved: e });
+    });
+    return races;
+  }
+
+  // Races with a training plan keep their date and cannot be deleted
+  const hasTrainingPlan = (race) =>
+    Boolean(race.plan) || MoveState.PLAN_SCHEDULE.some(p => p.raceDate === race.raceDate);
+
+  const raceRun = (plan) => {
+    const workouts = plan?.workouts || [];
+    return workouts.find(w => w.type === 'RACE') || workouts.find(w => w.date === plan.raceDate) || null;
+  };
+
+  // The time logged for the race run, otherwise one typed on the race itself
+  function finishTime(race) {
+    const run = raceRun(race.plan);
+    if (run) {
+      const done = MoveState.resolveWorkout(run);
+      if (done.status !== 'done') return '';
+      return (done.garmin ? done.garmin.duration : done.log?.duration) || '';
+    }
+    return race.finishTime || '';
+  }
+
+  // h:mm:ss, or mm:ss from 10 minutes up (so "2:05" is not read as two minutes)
+  function parseFinishTime(raw) {
+    const clean = raw.trim();
+    return /^(\d{1,2}:[0-5]\d|[1-9]\d):[0-5]\d$/.test(clean) ? ViewsToday.normalizeHms(clean) : null;
+  }
+
+  async function saveEvent(race, changes) {
+    const list = [...getSavedEvents()];
+    const base = race.saved || {};
+    const item = { ...base, ...changes, id: base.id || `event-${Date.now()}` };
+    const idx = race.saved ? list.findIndex(p => (p.id || p.name) === (base.id || base.name)) : -1;
+    if (idx >= 0) list[idx] = item;
+    else list.push(item);
+    await MoveState.saveExtraPlans(list);
+  }
+
+  // Shows the change straight away, then again once the upload has finished
+  async function refreshAfter(saving) {
+    ViewsToday.closeSheet();
+    window.MoveApp?.renderCurrentTab();
+    await saving;
+    window.MoveApp?.renderCurrentTab();
+  }
+
+  function openEditor(race) {
+    const item = race || {};
+    const locked = Boolean(race) && hasTrainingPlan(race);
+    const field = (id, label, value, attrs) =>
+      `<div class="field-group"><label class="field-label" for="${id}">${label}</label>
+        <input id="${id}" class="field-input" ${attrs} value="${esc(value)}" /></div>`;
+
     ViewsToday.openSheet(`
-      <p class="eyebrow">${isPrimary ? 'Active Training Plan' : existing.id ? 'Edit Plan / Event' : 'Add Plan / Event'}</p>
-      <h2>${existing.id ? `Edit ${esc(existing.name)}` : 'New Plan / Event'}</h2>
-      <div class="field-group">
-        <label class="field-label" for="ev-name">Plan / Event Name</label>
-        <input id="ev-name" class="field-input" type="text" value="${esc(existing.name)}" placeholder="e.g. Zurich Half Marathon" />
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="ev-date">Target / Race Date</label>
-        <input id="ev-date" class="field-input" type="date" value="${esc(existing.raceDate)}" />
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="ev-loc">Location</label>
-        <input id="ev-loc" class="field-input" type="text" value="${esc(existing.location)}" placeholder="City, Country" />
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="ev-dist">Distance</label>
-        <input id="ev-dist" class="field-input" type="text" value="${esc(existing.distance || '21.1 km')}" placeholder="21.1 km or 42.2 km" />
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="ev-goal">Goal Time / Target</label>
-        <input id="ev-goal" class="field-input" type="text" value="${esc(existing.goalTime)}" placeholder="e.g. Sub 2:05:00" />
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="ev-notes">Notes</label>
-        <input id="ev-notes" class="field-input" type="text" value="${esc(existing.notes)}" placeholder="Course notes, start time, focus..." />
-      </div>
+      <p class="eyebrow">${race ? 'Edit Race' : 'Add Race'}</p>
+      <h2>${race ? esc(item.name) : 'New Race'}</h2>
+      ${field('ev-name', 'Name', item.name, 'type="text" placeholder="e.g. Zurich Half Marathon"')}
+      ${locked ? '' : field('ev-date', 'Race Date', item.raceDate, 'type="date"')}
+      ${field('ev-loc', 'Location', item.location, 'type="text" placeholder="City, Country"')}
+      ${field('ev-dist', 'Distance', race ? item.distance : '21.1 km', 'type="text" placeholder="21.1 km or 42.2 km"')}
+      ${field('ev-goal', 'Goal Time / Target', item.goalTime, 'type="text" placeholder="e.g. Sub 2:05:00"')}
+      ${field('ev-notes', 'Notes', item.notes, 'type="text" placeholder="Course notes, start time, focus..."')}
       <div class="btn-stack">
-        <button id="save-ev-btn" class="btn btn-primary" type="button">Save Plan</button>
+        <button id="save-ev-btn" class="btn btn-primary" type="button">Save Race</button>
+        ${race && !locked ? '<button id="delete-ev-btn" class="btn btn-secondary" type="button">Delete Race</button>' : ''}
         <button id="cancel-ev-btn" class="btn btn-ghost" type="button">Cancel</button>
       </div>
     `);
 
     document.getElementById('cancel-ev-btn').addEventListener('click', ViewsToday.closeSheet);
-    document.getElementById('save-ev-btn').addEventListener('click', async () => {
-      const name = document.getElementById('ev-name').value.trim();
-      const raceDate = document.getElementById('ev-date').value;
-      if (!name) return;
-
-      const st = MoveState.getState();
+    document.getElementById('delete-ev-btn')?.addEventListener('click', () => {
+      if (!window.confirm('Delete this race?')) return;
+      const key = (p) => p.id || p.name;
+      refreshAfter(MoveState.saveExtraPlans(getSavedEvents().filter(p => key(p) !== key(race.saved))));
+    });
+    document.getElementById('save-ev-btn').addEventListener('click', () => {
+      const value = (id) => document.getElementById(id).value.trim();
       const fields = {
-        name,
-        raceDate,
-        location: document.getElementById('ev-loc').value.trim(),
-        distance: document.getElementById('ev-dist').value.trim(),
-        goalTime: document.getElementById('ev-goal').value.trim(),
-        notes: document.getElementById('ev-notes').value.trim()
+        name: value('ev-name'),
+        location: value('ev-loc'),
+        distance: value('ev-dist'),
+        goalTime: value('ev-goal'),
+        notes: value('ev-notes')
       };
+      if (!fields.name) return;
+      if (!locked) fields.raceDate = value('ev-date');
 
-      if (isPrimary && st.plan) {
-        st.plan = { ...st.plan, ...fields };
-        if (typeof MoveState.savePlanMeta === 'function') {
-          await MoveState.savePlanMeta(st.plan);
-        } else {
-          MoveState.saveCache();
-        }
-      } else {
-        const currentList = Array.isArray(st.extraPlans) && st.extraPlans.length
-          ? [...st.extraPlans]
-          : getDefaultEvents();
-
-        const targetId = existing.id || `event-${Date.now()}`;
-        const updatedItem = {
-          ...(existing || {}),
-          ...fields,
-          id: targetId
-        };
-
-        const idx = currentList.findIndex(p => (p.id || p.name) === (existing.id || existing.name));
-        if (idx >= 0) currentList[idx] = updatedItem;
-        else currentList.push(updatedItem);
-
-        st.extraPlans = currentList;
-        if (typeof MoveState.saveExtraPlans === 'function') {
-          await MoveState.saveExtraPlans(st.extraPlans);
-        } else {
-          MoveState.saveCache();
-        }
-      }
-
-      ViewsToday.closeSheet();
-      if (window.MoveApp) window.MoveApp.renderCurrentTab();
+      let saving;
+      if (race?.active) saving = MoveState.savePlanMeta(fields);
+      else if (race?.path) saving = MoveState.savePastPlan(race.path, fields);
+      else saving = saveEvent(race || {}, fields);
+      refreshAfter(saving);
     });
   }
 
-  function renderEventCard(item, isPrimary = false) {
-    const id = item.id || item.name;
-    const isOpen = expandedIds.has(id) || isPrimary;
-    const countdown = formatCountdown(daysUntil(item.raceDate));
+  // Past training runs, week by week, view only
+  function runsHtml(plan) {
+    const runs = (plan?.workouts || []).map(MoveState.resolveWorkout);
+    if (!runs.length) return '';
+    const weeks = [...new Set(runs.map(r => r.week))].sort((a, b) => a - b);
+    return weeks.map(week => `
+      <h3 style="margin:14px 0 2px;">Week ${esc(week)}</h3>
+      ${runs.filter(r => r.week === week)
+        .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate))
+        .map(r => {
+          const done = r.status === 'done';
+          const km = done ? r.actualDistanceKm : r.estimatedKm;
+          const time = done ? (r.garmin ? r.garmin.duration : r.log?.duration) : '';
+          const detail = [r.effectiveDate, km ? `${km} km` : '', time].filter(Boolean).join(' · ');
+          return `<div class="tick-row">
+            <div class="tick-text"><strong>${esc(r.type)}</strong><div class="muted">${esc(detail)}</div></div>
+            ${ViewsToday.statusBadge(done ? 'done' : 'skipped')}
+          </div>`;
+        }).join('')}
+    `).join('');
+  }
 
-    return `
-      <div class="${isPrimary ? 'card-ice' : 'card'}" style="padding:14px;">
-        <div class="plan-card-meta-row">
-          <div>
-            <p class="eyebrow" style="margin:0 0 2px;">${esc(item.raceDate || 'TBD')}${item.location ? ` · ${esc(item.location)}` : ''}</p>
-            <h2 style="margin:0;">${esc(item.name)}</h2>
-          </div>
-          ${countdown ? `<span class="countdown-label">${countdown}</span>` : ''}
+  function openDetails(race) {
+    const past = isPast(race);
+    const facts = [
+      ['Location', race.location],
+      ['Distance', race.distance],
+      ['Goal', race.goalTime],
+      ['Notes', race.notes]
+    ].filter(([, v]) => v);
+
+    ViewsToday.openSheet(`
+      <p class="eyebrow">${esc(race.raceDate || 'Date to be decided')}</p>
+      <h2>${esc(race.name)}</h2>
+      ${facts.map(([label, v]) => `<p class="eyebrow" style="margin:10px 0 2px;">${label}</p><p class="muted" style="margin:0;">${esc(v)}</p>`).join('')}
+      ${past ? `
+        <div class="field-group" style="margin-top:14px;">
+          <label class="field-label" for="ev-finish">Finish time (h:mm:ss)</label>
+          <input id="ev-finish" class="field-input" type="text" inputmode="numeric" value="${esc(finishTime(race))}" placeholder="2:04:30" />
         </div>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;">
-          <p class="muted" style="margin:0;">
-            ${esc(item.distance || '21.1 km')}${item.goalTime ? ` · Goal: ${esc(item.goalTime)}` : ''}
-          </p>
-          <button
-            type="button"
-            class="plan-text-action edit-plan-btn"
-            data-eid="${esc(id)}"
-            data-primary="${isPrimary ? '1' : '0'}"
-          >
-            Edit
-          </button>
-        </div>
-
-        ${isOpen && item.notes ? `
-          <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(25,28,26,0.08);">
-            <p class="muted" style="margin:0;">${esc(item.notes)}</p>
-          </div>
-        ` : ''}
-
-        ${!isPrimary && item.notes ? `
-          <div style="margin-top:8px;">
-            <button type="button" class="plan-text-action toggle-plan-details-btn" data-eid="${esc(id)}">
-              ${isOpen ? 'Hide Details ▲' : 'Show Details ▼'}
-            </button>
-          </div>
-        ` : ''}
+        <p id="ev-finish-error" class="muted hidden" role="alert">Enter the time as h:mm:ss, for example 2:04:30.</p>
+      ` : ''}
+      <div class="btn-stack">
+        ${past ? '<button id="save-finish-btn" class="btn btn-sage" type="button">Save Finish Time</button>' : ''}
+        <button id="edit-ev-btn" class="btn btn-secondary" type="button">Edit</button>
+        <button id="close-ev-btn" class="btn btn-ghost" type="button">Close</button>
       </div>
+      ${past ? runsHtml(race.plan) : ''}
+    `);
+    document.getElementById('bottom-sheet').scrollTop = 0;
+
+    document.getElementById('close-ev-btn').addEventListener('click', ViewsToday.closeSheet);
+    document.getElementById('edit-ev-btn').addEventListener('click', () => openEditor(race));
+    document.getElementById('save-finish-btn')?.addEventListener('click', () => {
+      const raw = document.getElementById('ev-finish').value.trim();
+      const run = raceRun(race.plan);
+      const time = parseFinishTime(raw);
+      // Only a hand-typed time can be cleared; a logged run keeps what it has
+      if (!time && (raw || run)) {
+        document.getElementById('ev-finish-error').classList.remove('hidden');
+        return;
+      }
+      let saving;
+      if (run) {
+        const current = MoveState.resolveWorkout(run);
+        saving = MoveState.saveWorkoutLog(run, {
+          status: 'done',
+          distanceKm: current.actualDistanceKm ?? current.estimatedKm,
+          duration: time,
+          pace: time === current.log?.duration ? current.log.pace : null
+        });
+      } else {
+        saving = saveEvent(race, { finishTime: time || '' });
+      }
+      refreshAfter(saving);
+    });
+  }
+
+  function renderCard(race) {
+    const past = isPast(race);
+    const days = daysUntil(race.raceDate);
+    const side = past
+      ? finishTime(race)
+      : days === null ? '' : days === 0 ? 'Race day' : days === 1 ? '1 day to go' : `${days} days to go`;
+    return `
+      <button type="button" class="${race.active && !past ? 'card-ice' : 'card'} race-card" data-eid="${esc(race.id || race.name)}">
+        <span>
+          <span class="eyebrow">${esc(race.raceDate || 'TBD')}</span>
+          <span class="race-name">${esc(race.name)}</span>
+        </span>
+        ${side ? `<span class="countdown-label">${esc(side)}</span>` : ''}
+      </button>
     `;
   }
 
   function render() {
-    const st = MoveState.getState();
-    const activePlan = st.plan;
-    const extraPlans = getPlansList();
-
-    const primaryItem = activePlan
-      ? {
-          id: activePlan.id || 'active-plan',
-          name: activePlan.name,
-          raceDate: activePlan.raceDate,
-          location: activePlan.location || 'Official Course',
-          distance: activePlan.distance || '21.1 km',
-          goalTime: activePlan.goalTime || '',
-          notes: activePlan.notes || `${activePlan.totalWeeks}-week structured build with easy aerobic runs, threshold intervals, and progressive long runs.`
-        }
-      : null;
+    const races = getRaces();
+    const date = (r) => r.raceDate || '9999-12-31';
+    const upcoming = races.filter(r => !isPast(r)).sort((a, b) => date(a).localeCompare(date(b)));
+    const past = races.filter(isPast).sort((a, b) => date(b).localeCompare(date(a)));
 
     return `
       <div class="plan-header-row">
@@ -213,66 +271,17 @@ const ViewsPlan = (() => {
           + Add
         </button>
       </div>
-
-      ${primaryItem ? renderEventCard(primaryItem, true) : ''}
-
-      <div style="display:flex;flex-direction:column;gap:10px;">
-        ${extraPlans
-          // The active plan already has its own card above
-          .filter(ev => !activePlan || (ev.id !== activePlan.id && ev.raceDate !== activePlan.raceDate))
-          .map(ev => renderEventCard(ev, false)).join('')}
-      </div>
-
-      <div class="card" style="padding:14px;">
-        <p class="eyebrow" style="margin:0 0 6px;">Reference</p>
-        <h3 style="margin:0 0 8px;">Pace &amp; Workout Definitions</h3>
-        <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.55;color:rgba(25,28,26,0.85);">
-          <li><strong>EASY:</strong> Conversational aerobic pace (Zone 2), ~6:15–6:45/km.</li>
-          <li><strong>TEMPO / THRESHOLD:</strong> Comfortably hard sustained effort, ~5:30–5:50/km.</li>
-          <li><strong>INTERVALS:</strong> Short fast repeats (400m–1km) with easy jog recovery.</li>
-          <li><strong>LONG RUN:</strong> Endurance builder at relaxed steady effort, fueling every 40–45 min.</li>
-        </ul>
-      </div>
+      <div class="race-list">${upcoming.map(renderCard).join('')}</div>
+      ${past.length ? `<p class="eyebrow" style="margin:8px 0 0;">Past</p><div class="race-list">${past.map(renderCard).join('')}</div>` : ''}
     `;
   }
 
   function bindEvents() {
-    const addBtn = document.getElementById('add-plan-event-btn');
-    if (addBtn) {
-      addBtn.addEventListener('click', () => openPlanEditorSheet(null, false));
-    }
-
-    document.querySelectorAll('.toggle-plan-details-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.eid;
-        if (expandedIds.has(id)) expandedIds.delete(id);
-        else expandedIds.add(id);
-        if (window.MoveApp) window.MoveApp.renderCurrentTab();
-      });
-    });
-
-    const st = MoveState.getState();
-    const extraPlans = getPlansList();
-
-    document.querySelectorAll('.edit-plan-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const isPrimary = btn.dataset.primary === '1';
-        if (isPrimary && st.plan) {
-          openPlanEditorSheet({
-            id: st.plan.id || 'active-plan',
-            name: st.plan.name,
-            raceDate: st.plan.raceDate,
-            location: st.plan.location || '',
-            distance: st.plan.distance || '21.1 km',
-            goalTime: st.plan.goalTime || '',
-            notes: st.plan.notes || ''
-          }, true);
-          return;
-        }
-        const found = extraPlans.find(p => (p.id || p.name) === btn.dataset.eid);
-        if (found) openPlanEditorSheet(found, false);
-      });
-    });
+    document.getElementById('add-plan-event-btn')?.addEventListener('click', () => openEditor(null));
+    document.querySelectorAll('.race-card').forEach(btn => btn.addEventListener('click', () => {
+      const race = getRaces().find(r => String(r.id || r.name) === btn.dataset.eid);
+      if (race) openDetails(race);
+    }));
   }
 
   return {

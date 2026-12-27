@@ -522,5 +522,5 @@ const ViewsToday = (() => {
     }));
   }
 
-  return { render, bindEvents, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, openActivityLogSheet, renderAddedCard, bindActivityEvents, typeLabel, statusBadge };
+  return { render, bindEvents, normalizeHms, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, openActivityLogSheet, renderAddedCard, bindActivityEvents, typeLabel, statusBadge };
 })();

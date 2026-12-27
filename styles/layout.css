@@ -740,3 +740,9 @@ textarea.field-input { resize: vertical; font-family: inherit; }
 .tick.is-on::before { background: #A6B46E; }
 .edit-name { display: block; margin: 0; }
 .edit-name .field-input { width: 100%; box-sizing: border-box; }
+
+/* Race list on the Plan tab: the whole card is the button */
+.race-list { display: flex; flex-direction: column; gap: 10px; }
+.race-card { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 14px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.race-card .eyebrow { display: block; margin: 0 0 2px; }
+.race-name { display: block; font-size: 16px; font-weight: 700; }
