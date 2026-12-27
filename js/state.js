@@ -39,6 +39,8 @@ const MoveState = (() => {
   // Training plans already raced, keyed by file, and edits to them not yet uploaded
   if (!state.pastPlans) state.pastPlans = {};
   if (!state.pending.pastPlans) state.pending.pastPlans = {};
+  // Training plans that start after the active one, keyed by file
+  if (!state.laterPlans) state.laterPlans = {};
 
   // The Week tab opens on the current week each time the app starts
   state.selectedWeek = null;
@@ -258,22 +260,26 @@ const MoveState = (() => {
     const changes = state.pending.pastPlans[path];
     if (!changes) return;
     try {
-      await GitHubSync.patchWithRetry(path, (fresh) => ({ ...(fresh || {}), ...changes }), 'Update past plan');
+      await GitHubSync.patchWithRetry(path, (fresh) => ({ ...(fresh || {}), ...changes }), 'Update plan file');
       if (state.pending.pastPlans[path] === changes) delete state.pending.pastPlans[path];
       state.lastSyncedAt = new Date().toISOString();
     } catch (err) {
-      console.warn('Past plan not synced:', err.message);
+      console.warn('Plan file not synced:', err.message);
     }
     saveCache();
   }
 
-  async function savePastPlan(path, changes) {
-    state.pastPlans[path] = { ...state.pastPlans[path], ...changes };
+  // store is 'pastPlans' or 'laterPlans'
+  async function savePlanFile(store, path, changes) {
+    state[store][path] = { ...state[store][path], ...changes };
     const online = Boolean(GitHubSync.getCreds()?.token);
     if (online) state.pending.pastPlans[path] = { ...state.pending.pastPlans[path], ...changes };
     saveCache();
     if (online) await pushPastPlan(path);
   }
+
+  const savePastPlan = (path, changes) => savePlanFile('pastPlans', path, changes);
+  const saveLaterPlan = (path, changes) => savePlanFile('laterPlans', path, changes);
 
   async function importGarminActivities(activities) {
     const incoming = Array.isArray(activities) ? activities : [];
@@ -341,13 +347,31 @@ const MoveState = (() => {
     return state;
   }
 
+  function getLaterPlanEntries() {
+    return Object.entries(state.laterPlans).filter(([path]) => path !== state.planPath);
+  }
+
+  // Runs of the active plan and of every plan after it
+  function getPlanWorkouts() {
+    return [state.plan, ...getLaterPlanEntries().map(([, plan]) => plan)]
+      .flatMap(plan => plan?.workouts || []);
+  }
+
+  // The plan a run belongs to; path is null for the active plan
+  function findPlanOf(workoutId) {
+    const has = (plan) => (plan?.workouts || []).some(w => w.id === workoutId);
+    if (has(state.plan)) return { plan: state.plan, path: null };
+    const found = getLaterPlanEntries().find(([, plan]) => has(plan));
+    return found ? { path: found[0], plan: found[1] } : null;
+  }
+
   function estimateDistanceKm(workout, paces) {
     if (!workout) return 0;
     // A distance written in the plan beats one worked out from the minutes
     if (workout.distanceKm) return workout.distanceKm;
     if (workout.type === 'RACE') return workout.targetDistanceKm || 21.1;
     if (!workout.minutes) return workout.targetDistanceKm || 0;
-    const p = paces || (state.plan && state.plan.paces) || { easyMinPerKm: 6.0, steadyMinPerKm: 5.75 };
+    const p = paces || findPlanOf(workout.id)?.plan.paces || (state.plan && state.plan.paces) || { easyMinPerKm: 6.0, steadyMinPerKm: 5.75 };
     const t = (workout.type || '').toLowerCase();
     const pace = t.includes('steady') || t.includes('hard') ? p.steadyMinPerKm : p.easyMinPerKm;
     return Number((workout.minutes / pace).toFixed(2));
@@ -583,7 +607,7 @@ const MoveState = (() => {
     const dates = (state.plan?.workouts || []).map(w => w.date).filter(Boolean);
     const strengthDates = (state.strength?.sessions || []).map(s => s.date);
     strengthDates.forEach(d => keys.add(getIsoWeekKey(d)));
-    Object.values(state.pastPlans).forEach(plan =>
+    [...Object.values(state.pastPlans), ...Object.values(state.laterPlans)].forEach(plan =>
       (plan.workouts || []).forEach(w => { if (w.date) keys.add(getIsoWeekKey(w.date)); }));
     if (state.plan?.startDate) dates.push(state.plan.startDate);
     if (state.plan?.raceDate) dates.push(state.plan.raceDate);
@@ -617,7 +641,8 @@ const MoveState = (() => {
 
     // A missing file keeps the plan already loaded
     if (planRes.data && !state.pending.plan) {
-      state.plan = planRes.data;
+      // Edits made while it was still a later plan stay on top
+      state.plan = { ...planRes.data, ...state.pending.pastPlans[due.path] };
       state.planPath = due.path;
     }
     if (!state.plan && due.path !== PLAN_PATH) {
@@ -663,6 +688,20 @@ const MoveState = (() => {
         // Keep the cached copy if offline
       }
     }));
+
+    // Plans still to come show ahead on the Week tab
+    const later = {};
+    await Promise.all(PLAN_SCHEDULE.filter(p => p.raceDate > due.raceDate).map(async (p) => {
+      let plan = state.laterPlans[p.path];
+      try {
+        const res = await GitHubSync.readJson(p.path);
+        if (res.data) plan = { ...res.data, ...state.pending.pastPlans[p.path] };
+      } catch {
+        // Keep the cached copy if offline
+      }
+      if (plan) later[p.path] = plan;
+    }));
+    state.laterPlans = later;
 
     // Load weekly log files
     await Promise.all(getLogWeekKeys().map(async (wkKey) => {
@@ -714,6 +753,9 @@ const MoveState = (() => {
   return {
     PLAN_SCHEDULE,
     savePastPlan,
+    saveLaterPlan,
+    getPlanWorkouts,
+    findPlanOf,
     getState,
     getTodayStr,
     getIsoWeekKey,

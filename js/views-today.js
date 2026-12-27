@@ -121,7 +121,7 @@ const ViewsToday = (() => {
       '<div class="field-group"><label class="field-label" for="log-dist">Distance (km)</label>' +
       '<input id="log-dist" class="field-input" type="number" step="0.01" inputmode="decimal" value="' + esc(defaultDist) + '" /></div>' +
       '<div class="field-group"><label class="field-label" for="log-time">Time (HH:MM:SS)</label>' +
-      '<input id="log-time" class="field-input" type="text" inputmode="numeric" value="' + esc(defaultTime) + '" /></div>' +
+      '<input id="log-time" class="field-input" type="text" value="' + esc(defaultTime) + '" /></div>' +
       '<div class="field-group"><label class="field-label" for="log-pace">Avg Pace (optional)</label>' +
       '<input id="log-pace" class="field-input" type="text" value="' + esc(workout.garmin?.avgPace || (workout.log?.pace || '').replace('/km', '')) + '" /></div>' +
       '<div class="btn-stack"><button id="confirm-log-btn" class="btn btn-sage" type="button">Save Run as Done</button>' +
@@ -447,7 +447,7 @@ const ViewsToday = (() => {
       return actionRow + setupCard + addedHtml;
     }
 
-    const todayWorkouts = plan.workouts.map(MoveState.resolveWorkout).filter(w => w.effectiveDate === todayStr);
+    const todayWorkouts = MoveState.getPlanWorkouts().map(MoveState.resolveWorkout).filter(w => w.effectiveDate === todayStr);
     const heroHtml = todayWorkouts.length
       ? todayWorkouts.map(renderTodayActivityCard).join('')
       : addedHtml ? '' : '<div class="card" style="padding:14px;"><span class="eyebrow" style="margin:0 0 4px;">Today · ' + todayStr + '</span><p class="eyebrow" style="margin:0;">Rest Day</p></div>';
@@ -499,7 +499,7 @@ const ViewsToday = (() => {
 
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
-    const todayWorkouts = (st.plan?.workouts || []).map(MoveState.resolveWorkout).filter(w => w.effectiveDate === todayStr);
+    const todayWorkouts = MoveState.getPlanWorkouts().map(MoveState.resolveWorkout).filter(w => w.effectiveDate === todayStr);
     const findWorkout = (id) => todayWorkouts.find(w => w.id === id);
 
     document.querySelectorAll('.today-log-btn').forEach(btn => btn.addEventListener('click', () => {

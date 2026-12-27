@@ -110,8 +110,8 @@ const ViewsWeek = (() => {
       const nextDetails = document.getElementById('edit-w-details').value.trim();
 
       const st = MoveState.getState();
-      const rawWorkouts = st.plan?.workouts || [];
-      const target = rawWorkouts.find(item => item.id === workout.id);
+      const source = MoveState.findPlanOf(workout.id);
+      const target = source?.plan.workouts.find(item => item.id === workout.id);
 
       if (target) {
         target.type = nextType;
@@ -134,10 +134,10 @@ const ViewsWeek = (() => {
         await MoveState.saveWorkoutLog(workout, { movedToDate: null });
       }
 
-      if (typeof MoveState.savePlanWorkouts === 'function') {
-        await MoveState.savePlanWorkouts(st.plan.workouts);
-      } else {
-        MoveState.saveCache();
+      if (source?.path) {
+        await MoveState.saveLaterPlan(source.path, { workouts: source.plan.workouts });
+      } else if (source) {
+        await MoveState.savePlanWorkouts(source.plan.workouts);
       }
 
       ViewsToday.closeSheet();
@@ -155,7 +155,7 @@ const ViewsWeek = (() => {
     const subtitleParts = [];
     if (plan.goalTime) subtitleParts.push(`Target ${plan.goalTime}`);
     if (plan.location) subtitleParts.push(plan.location);
-    if (!subtitleParts.length) subtitleParts.push(`Week ${selectedWeek} of ${totalWeeks}`);
+    if (!subtitleParts.length) subtitleParts.push(`Week ${Math.min(Math.max(selectedWeek >= 1 && selectedWeek <= totalWeeks ? selectedWeek : currentWeek, 1), totalWeeks)} of ${totalWeeks}`);
 
     const segments = [];
     for (let w = 1; w <= totalWeeks; w++) {
@@ -272,7 +272,15 @@ const ViewsWeek = (() => {
     const activities = MoveState.getActivities().map(a => ({ ...a, week: getMondayWeekNumber(plan, { effectiveDate: a.date }) }));
     const strength = MoveState.getStrengthSessions()
       .map(s => ({ ...s, week: getMondayWeekNumber(plan, s) }));
-    const usedWeeks = [currentWeek, ...activities.map(a => a.week), ...strength.map(s => s.week)];
+    const resolvedAll = MoveState.getPlanWorkouts().map(raw => {
+      const resolved = MoveState.resolveWorkout(raw);
+      return {
+        ...resolved,
+        week: getMondayWeekNumber(plan, resolved)
+      };
+    });
+
+    const usedWeeks = [currentWeek, ...resolvedAll.map(w => w.week), ...activities.map(a => a.week), ...strength.map(s => s.week)];
     const firstWeek = Math.min(1, ...usedWeeks);
     const lastWeek = Math.max(totalWeeks, ...usedWeeks);
     const inPlan = selectedWeek >= 1 && selectedWeek <= totalWeeks;
@@ -281,14 +289,6 @@ const ViewsWeek = (() => {
       const target = selectedWeek + step;
       return `<button type="button" class="btn btn-secondary btn-compact-add week-arrow" data-week="${target}" aria-label="${label}" ${target < firstWeek || target > lastWeek ? 'disabled style="opacity:0.35;"' : ''}>${symbol}</button>`;
     };
-
-    const resolvedAll = plan.workouts.map(raw => {
-      const resolved = MoveState.resolveWorkout(raw);
-      return {
-        ...resolved,
-        week: getMondayWeekNumber(plan, resolved)
-      };
-    });
 
     const weekWorkouts = resolvedAll.filter(w => w.week === selectedWeek);
     const weekEstKm = weekWorkouts.reduce((sum, w) => sum + (w.estimatedKm || 0), 0);
@@ -307,12 +307,12 @@ const ViewsWeek = (() => {
     ].sort((a, b) => a.date.localeCompare(b.date));
 
     return `
-      ${renderPlanProgressHero(plan, resolvedAll, totalWeeks, currentWeek, selectedWeek)}
+      ${renderPlanProgressHero(plan, resolvedAll.filter(w => plan.workouts.some(p => p.id === w.id)), totalWeeks, currentWeek, selectedWeek)}
 
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 2px;">
         <h2 style="margin:0;">${esc(getWeekRangeLabel(plan, selectedWeek))}</h2>
         <div style="display:flex;align-items:center;gap:8px;">
-          ${inPlan ? `<span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>` : ''}
+          ${inPlan || weekWorkouts.length ? `<span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>` : ''}
           ${showArrows ? arrow(-1, '‹', 'Previous week') + arrow(1, '›', 'Next week') : ''}
         </div>
       </div>
@@ -341,7 +341,7 @@ const ViewsWeek = (() => {
     });
 
     const st = MoveState.getState();
-    const resolvedAll = (st.plan?.workouts || []).map(raw => {
+    const resolvedAll = MoveState.getPlanWorkouts().map(raw => {
       const resolved = MoveState.resolveWorkout(raw);
       return {
         ...resolved,

@@ -201,7 +201,7 @@ const ViewsPlan = (() => {
       ${past ? `
         <div class="field-group" style="margin-top:14px;">
           <label class="field-label" for="ev-finish">Finish time (h:mm:ss)</label>
-          <input id="ev-finish" class="field-input" type="text" inputmode="numeric" value="${esc(finishTime(race))}" placeholder="2:04:30" />
+          <input id="ev-finish" class="field-input" type="text" value="${esc(finishTime(race))}" placeholder="2:04:30" />
         </div>
         <p id="ev-finish-error" class="muted hidden" role="alert">Enter the time as h:mm:ss, for example 2:04:30.</p>
       ` : ''}
