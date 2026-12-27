@@ -70,6 +70,10 @@ const ViewsPlan = (() => {
     return races;
   }
 
+  // The goal as the Plan tab shows it
+  const raceGoal = (plan) =>
+    getRaces().find(r => r.raceDate === plan.raceDate)?.goalTime ?? plan.goalTime ?? '';
+
   // Races with a training plan keep their date and cannot be deleted
   const hasTrainingPlan = (race) =>
     Boolean(race.plan) || MoveState.PLAN_SCHEDULE.some(p => p.raceDate === race.raceDate);
@@ -286,6 +290,7 @@ const ViewsPlan = (() => {
 
   return {
     render,
-    bindEvents
+    bindEvents,
+    raceGoal
   };
 })();

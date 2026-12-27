@@ -67,7 +67,7 @@ const ViewsWeek = (() => {
 
   function openEditPlanWorkoutSheet(workout) {
     const currentType = workout.type || 'EASY';
-    const currentMinutes = workout.minutes ?? '';
+    const currentTime = MoveState.formatDuration(workout.minutes);
     const currentKm = workout.estimatedKm ?? workout.targetDistanceKm ?? '';
     const currentDate = workout.effectiveDate || workout.date || '';
     const currentDetails = workout.details || '';
@@ -84,8 +84,9 @@ const ViewsWeek = (() => {
         <input id="edit-w-date" class="field-input" type="date" value="${esc(currentDate)}" />
       </div>
       <div class="field-group">
-        <label class="field-label" for="edit-w-mins">Planned Duration (mins)</label>
-        <input id="edit-w-mins" class="field-input" type="number" step="1" min="0" value="${esc(currentMinutes)}" placeholder="45" />
+        <label class="field-label" for="edit-w-time">Planned Duration (h:mm:ss)</label>
+        <input id="edit-w-time" class="field-input" type="text" value="${esc(currentTime)}" placeholder="${workout.isRace ? 'No goal time set' : '0:45:00'}" ${workout.isRace ? 'readonly style="opacity:0.6;"' : ''} />
+        ${workout.isRace ? '<p class="muted" style="margin:4px 0 0;">From your goal time. Change it on the Plan tab.</p>' : ''}
       </div>
       <div class="field-group">
         <label class="field-label" for="edit-w-km">Estimated Distance (km)</label>
@@ -95,6 +96,7 @@ const ViewsWeek = (() => {
         <label class="field-label" for="edit-w-details">Session Notes / Structure</label>
         <input id="edit-w-details" class="field-input" type="text" value="${esc(currentDetails)}" placeholder="Warm-up, paces, cues..." />
       </div>
+      <p id="edit-w-error" class="muted hidden" role="alert">Enter the time as h:mm:ss, for example 0:45:00, or minutes, for example 45.</p>
       <div class="btn-stack">
         <button id="save-edit-w-btn" class="btn btn-primary" type="button">Save Changes</button>
         <button id="cancel-edit-w-btn" class="btn btn-ghost" type="button">Cancel</button>
@@ -105,8 +107,15 @@ const ViewsWeek = (() => {
     document.getElementById('save-edit-w-btn').addEventListener('click', async () => {
       const nextType = document.getElementById('edit-w-type').value.trim().toUpperCase() || currentType;
       const nextDate = document.getElementById('edit-w-date').value || currentDate;
-      const minsVal = parseFloat(document.getElementById('edit-w-mins').value);
-      const kmVal = parseFloat(document.getElementById('edit-w-km').value);
+      const timeRaw = document.getElementById('edit-w-time').value.trim();
+      const timeChanged = !workout.isRace && timeRaw !== currentTime;
+      if (timeChanged && timeRaw && !/^(\d+|\d{1,2}:[0-5]\d:[0-5]\d)$/.test(timeRaw)) {
+        document.getElementById('edit-w-error').classList.remove('hidden');
+        return;
+      }
+      const kmRaw = document.getElementById('edit-w-km').value;
+      const kmVal = parseFloat(kmRaw);
+      const kmChanged = kmRaw !== String(currentKm);
       const nextDetails = document.getElementById('edit-w-details').value.trim();
 
       const st = MoveState.getState();
@@ -120,11 +129,15 @@ const ViewsWeek = (() => {
           target.date = nextDate;
           target.day = getDayNameMonToSun(nextDate, target.day);
         }
-        target.minutes = Number.isFinite(minsVal) ? minsVal : null;
-        target.estimatedKm = Number.isFinite(kmVal) ? kmVal : target.estimatedKm;
-        if (target.distanceKm && Number.isFinite(kmVal)) target.distanceKm = kmVal;
-        if (target.type === 'RACE') {
-          target.targetDistanceKm = Number.isFinite(kmVal) ? kmVal : target.targetDistanceKm;
+        if (timeChanged) {
+          const parts = timeRaw.split(':').map(Number);
+          target.minutes = !timeRaw ? null : parts.length === 3 ? parts[0] * 60 + parts[1] + parts[2] / 60 : parts[0];
+        }
+        // A typed distance stays; a cleared one is worked out again (B5)
+        if (kmChanged) {
+          if (kmVal > 0) target.distanceKm = kmVal;
+          else delete target.distanceKm;
+          delete target.estimatedKm;
         }
         target.details = nextDetails;
       }
@@ -153,7 +166,8 @@ const ViewsWeek = (() => {
     const pctKm = totalPlannedKm > 0 ? Math.min(100, Math.round((doneKm / totalPlannedKm) * 100)) : 0;
     const daysLeft = daysUntil(plan.raceDate);
     const subtitleParts = [];
-    if (plan.goalTime) subtitleParts.push(`Target ${plan.goalTime}`);
+    const goal = ViewsPlan.raceGoal(plan);
+    if (goal) subtitleParts.push(`Target ${goal}`);
     if (plan.location) subtitleParts.push(plan.location);
     if (!subtitleParts.length) subtitleParts.push(`Week ${Math.min(Math.max(selectedWeek >= 1 && selectedWeek <= totalWeeks ? selectedWeek : currentWeek, 1), totalWeeks)} of ${totalWeeks}`);
 
@@ -214,9 +228,7 @@ const ViewsWeek = (() => {
 
     const actualOrTarget = w.status === 'done'
       ? `${w.actualDistanceKm ?? w.estimatedKm} km${w.actualDuration ? ` · ${w.actualDuration}` : ''}`
-      : w.minutes
-        ? `${w.minutes} min · ~${w.estimatedKm} km`
-        : `${w.targetDistanceKm || 21.1} km`;
+      : `${w.minutes ? `${MoveState.formatDuration(w.minutes)} · ${w.isRace ? '' : '~'}` : ''}${w.estimatedKm} km`;
 
     return `
       <div class="card" style="padding:14px;">

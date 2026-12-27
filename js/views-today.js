@@ -114,7 +114,7 @@ const ViewsToday = (() => {
 
   function openLogSheet(workout) {
     const defaultDist = workout.actualDistanceKm ?? workout.estimatedKm ?? '';
-    const defaultTime = workout.actualDuration || formatMinutesToHms(workout.minutes);
+    const defaultTime = workout.actualDuration || (workout.isRace ? '' : formatMinutesToHms(workout.minutes));
     openSheet(
       '<p class="eyebrow">Manual Check-In</p>' +
       '<h2>Log ' + esc(workout.type) + '</h2>' +
@@ -411,7 +411,7 @@ const ViewsToday = (() => {
   function renderTodayActivityCard(workout) {
     const targetSummary = workout.status === 'done'
       ? (workout.actualDistanceKm ?? workout.estimatedKm) + ' km' + (workout.actualDuration ? ' · ' + workout.actualDuration : '')
-      : workout.minutes ? workout.minutes + ' min · ~' + workout.estimatedKm + ' km' : (workout.targetDistanceKm || 21.1) + ' km';
+      : (workout.minutes ? MoveState.formatDuration(workout.minutes) + (workout.isRace ? ' · ' : ' · ~') : '') + workout.estimatedKm + ' km';
 
     return (
       '<div class="card" style="padding:14px;">' +

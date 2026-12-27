@@ -316,6 +316,30 @@ const MoveState = (() => {
     return Number((workout.minutes / pace).toFixed(2));
   }
 
+  // Planned time as h:mm:ss
+  function formatDuration(mins) {
+    if (!mins) return '';
+    const total = Math.round(mins * 60);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${Math.floor(total / 3600)}:${pad(Math.floor(total / 60) % 60)}:${pad(total % 60)}`;
+  }
+
+  // Minutes in a goal such as "Sub 2:05:00". "2:05" is hours, "55:00" minutes. No time: null.
+  function goalMinutes(text) {
+    const m = String(text || '').match(/(\d{1,2}):([0-5]\d)(?::([0-5]\d))?/);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (m[3] !== undefined) return a * 60 + b + Number(m[3]) / 60;
+    return a < 10 ? a * 60 + b : a + b / 60;
+  }
+
+  function isRaceRun(workout) {
+    if (workout.type === 'RACE') return true;
+    const plan = findPlanOf(workout.id)?.plan;
+    return Boolean(plan?.raceDate) && workout.date === plan.raceDate;
+  }
+
   function formatPaceFromMinutes(mins) {
     if (!mins || Number.isNaN(Number(mins))) return '—';
     const wholeMin = Math.floor(mins);
@@ -345,6 +369,10 @@ const MoveState = (() => {
    */
   function resolveWorkout(workout) {
     const log = getLog(workout.id);
+    // The race run takes its planned time from the race goal
+    const isRace = isRaceRun(workout);
+    const racePlan = isRace ? findPlanOf(workout.id)?.plan : null;
+    const minutes = racePlan ? goalMinutes(ViewsPlan.raceGoal(racePlan)) : workout.minutes;
     // A moved date stays in force after the run is logged or skipped
     const effectiveDate = log?.movedToDate || workout.date;
 
@@ -364,7 +392,8 @@ const MoveState = (() => {
       status = 'done';
       source = 'manual';
       actualDistanceKm = log.distanceKm ?? estimatedKm;
-      actualDuration = log.duration || (workout.minutes ? `${workout.minutes}:00` : null);
+      // A goal time is never counted as the race result
+      actualDuration = log.duration || (!isRace && minutes ? formatDuration(minutes) : null);
       actualPace = log.pace || null;
     }
 
@@ -379,6 +408,8 @@ const MoveState = (() => {
 
     return {
       ...workout,
+      minutes,
+      isRace,
       effectiveDate,
       log,
       garmin: garminMatch,
@@ -708,6 +739,7 @@ const MoveState = (() => {
     saveCache,
     estimateDistanceKm,
     formatPaceFromMinutes,
+    formatDuration,
     resolveWorkout,
     getCurrentWeekNumber,
     syncFromGitHub,
