@@ -45,7 +45,10 @@ window.MoveApp = (() => {
     updateSyncBadge();
   }
 
-  async function refreshAll() {
+  let refreshing = Promise.resolve();
+  let refreshWaiting = false;
+
+  async function runRefresh() {
     updateSyncBadge();
     renderCurrentTab();
     try {
@@ -57,6 +60,32 @@ window.MoveApp = (() => {
         updateSyncBadge();
       }
     }
+  }
+
+  // One sync at a time; a second request runs after the first
+  function refreshAll() {
+    refreshing = refreshing.then(runRefresh);
+    return refreshing;
+  }
+
+  const sheetOpen = () => !document.getElementById('bottom-sheet').classList.contains('hidden');
+
+  // Fetch the latest when the app is brought back; an open form is left alone until closed
+  function refreshOnReturn() {
+    if (document.visibilityState !== 'visible') return;
+    if (sheetOpen()) refreshWaiting = true;
+    else refreshAll();
+  }
+
+  function watchForReturn() {
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    new MutationObserver(() => {
+      // Wait a moment so a save made by closing the form is queued first
+      if (refreshWaiting && !sheetOpen()) {
+        refreshWaiting = false;
+        setTimeout(refreshAll, 0);
+      }
+    }).observe(document.getElementById('bottom-sheet'), { attributes: true, attributeFilter: ['class'] });
   }
 
   function init() {
@@ -76,6 +105,7 @@ window.MoveApp = (() => {
       ViewsToday.closeSheet();
     });
 
+    watchForReturn();
     refreshAll();
   }
 

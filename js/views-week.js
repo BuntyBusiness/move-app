@@ -118,39 +118,33 @@ const ViewsWeek = (() => {
       const kmChanged = kmRaw !== String(currentKm);
       const nextDetails = document.getElementById('edit-w-details').value.trim();
 
-      const st = MoveState.getState();
+      // Only the details that were altered are saved
       const source = MoveState.findPlanOf(workout.id);
-      const target = source?.plan.workouts.find(item => item.id === workout.id);
-
-      if (target) {
-        target.type = nextType;
-        // Only rewrite the planned date if it was actually changed
-        if (nextDate !== currentDate) {
-          target.date = nextDate;
-          target.day = getDayNameMonToSun(nextDate, target.day);
-        }
-        if (timeChanged) {
-          const parts = timeRaw.split(':').map(Number);
-          target.minutes = !timeRaw ? null : parts.length === 3 ? parts[0] * 60 + parts[1] + parts[2] / 60 : parts[0];
-        }
-        // A typed distance stays; a cleared one is worked out again (B5)
-        if (kmChanged) {
-          if (kmVal > 0) target.distanceKm = kmVal;
-          else delete target.distanceKm;
-          delete target.estimatedKm;
-        }
-        target.details = nextDetails;
+      const changes = {};
+      if (nextType !== currentType) changes.type = nextType;
+      // Only rewrite the planned date if it was actually changed
+      if (nextDate !== currentDate) {
+        changes.date = nextDate;
+        changes.day = getDayNameMonToSun(nextDate, workout.day);
       }
+      if (timeChanged) {
+        const parts = timeRaw.split(':').map(Number);
+        changes.minutes = !timeRaw ? null : parts.length === 3 ? parts[0] * 60 + parts[1] + parts[2] / 60 : parts[0];
+      }
+      // A typed distance stays; a cleared one is worked out again (B5)
+      if (kmChanged) {
+        changes.distanceKm = kmVal > 0 ? kmVal : null;
+        changes.estimatedKm = null;
+      }
+      if (nextDetails !== currentDetails.trim()) changes.details = nextDetails;
 
       // A new planned date replaces any earlier move
       if (nextDate !== currentDate && workout.log?.movedToDate) {
         await MoveState.saveWorkoutLog(workout, { movedToDate: null });
       }
 
-      if (source?.path) {
-        await MoveState.saveLaterPlan(source.path, { workouts: source.plan.workouts });
-      } else if (source) {
-        await MoveState.savePlanWorkouts(source.plan.workouts);
+      if (source && Object.keys(changes).length) {
+        await MoveState.saveWorkout(source.path, workout.id, changes);
       }
 
       ViewsToday.closeSheet();

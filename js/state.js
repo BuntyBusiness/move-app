@@ -29,7 +29,7 @@ const MoveState = (() => {
 
   // Changes saved on this device that have not reached GitHub yet
   if (!state.pending) {
-    state.pending = { logs: {}, plan: false, extraPlans: false };
+    state.pending = { logs: {} };
   }
 
   if (!Array.isArray(state.activities)) state.activities = [];
@@ -38,12 +38,43 @@ const MoveState = (() => {
   if (!state.ticks) state.ticks = {};
   // Training plans already raced, keyed by file, and edits to them not yet uploaded
   if (!state.pastPlans) state.pastPlans = {};
-  if (!state.pending.pastPlans) state.pending.pastPlans = {};
+  // Edits to plan files (by file) and to hand-saved races (by race), not yet uploaded
+  if (!state.pending.plans) state.pending.plans = {};
+  if (!state.pending.races) state.pending.races = {};
   // Training plans that start after the active one, keyed by file
   if (!state.laterPlans) state.laterPlans = {};
 
   // The Week tab opens on the current week each time the app starts
   state.selectedWeek = null;
+
+  // Changes queued by the version before this one, which saved whole records
+  function upgradePending() {
+    const p = state.pending;
+    const queuePlan = (path, data) => {
+      const fields = { ...data };
+      const workouts = {};
+      (fields.workouts || []).forEach(w => { workouts[w.id] = w; });
+      delete fields.workouts;
+      p.plans[path] = mergePlanChange(p.plans[path], { fields, workouts });
+    };
+    if (p.plan && state.plan) queuePlan(state.planPath || PLAN_PATH, state.plan);
+    Object.entries(p.pastPlans || {}).forEach(([path, data]) => queuePlan(path, data));
+    if (p.extraPlans) {
+      (state.extraPlans || []).forEach(item => {
+        const key = raceKey(item);
+        p.races[key] = { item, changes: item };
+      });
+    }
+    delete p.plan;
+    delete p.pastPlans;
+    delete p.extraPlans;
+    Object.entries(p.activities).forEach(([id, a]) => {
+      if (!a.changes) p.activities[id] = { item: a, changes: a, updatedAt: a.updatedAt };
+    });
+  }
+
+  // Counts saves, so that a sync which overlaps one is run again
+  let saveCount = 0;
 
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => (
@@ -53,7 +84,7 @@ const MoveState = (() => {
 
   function hasPending() {
     const p = state.pending;
-    return Boolean(p.plan || p.extraPlans || Object.keys(p.logs).length || Object.keys(p.activities).length || Object.keys(p.pastPlans).length);
+    return [p.logs, p.activities, p.plans, p.races].some(queue => Object.keys(queue).length);
   }
 
   function getTodayStr() {
@@ -128,50 +159,104 @@ const MoveState = (() => {
     return workouts;
   }
 
-  async function pushExtraPlans() {
+  const raceKey = (race) => race.id || race.name;
+
+  // Applies one race's change to a list without touching the other races
+  function applyRaceChange(list, key, change) {
+    const next = Array.isArray(list) ? [...list] : [];
+    const idx = next.findIndex(r => raceKey(r) === key);
+    if (change.deleted) {
+      if (idx >= 0) next.splice(idx, 1);
+    } else if (idx >= 0) {
+      next[idx] = { ...next[idx], ...change.changes };
+    } else {
+      next.push({ ...change.item });
+    }
+    return next;
+  }
+
+  const applyPendingRaces = (list) =>
+    Object.entries(state.pending.races).reduce((acc, [key, change]) => applyRaceChange(acc, key, change), list);
+
+  async function pushRace(key) {
+    const change = state.pending.races[key];
+    if (!change) return;
     try {
-      const plans = state.extraPlans;
-      await GitHubSync.patchWithRetry(EXTRA_PLANS_PATH, () => ({ plans }), 'Save extra plans/events');
-      state.pending.extraPlans = false;
+      const updated = await GitHubSync.patchWithRetry(
+        EXTRA_PLANS_PATH,
+        // With no file yet, start from the whole list on this device
+        (fresh) => ({ ...(fresh || {}), plans: applyRaceChange(Array.isArray(fresh?.plans) ? fresh.plans : state.extraPlans, key, change) }),
+        change.deleted ? 'Delete race' : 'Save race'
+      );
+      if (state.pending.races[key] === change) delete state.pending.races[key];
+      state.extraPlans = applyPendingRaces(updated.plans);
       state.lastSyncedAt = new Date().toISOString();
     } catch (err) {
-      console.warn('Extra plans not synced:', err.message);
+      console.warn('Race not synced:', err.message);
     }
     saveCache();
   }
 
-  async function saveExtraPlans(plansList) {
-    state.extraPlans = Array.isArray(plansList) ? plansList : [];
+  async function storeRace(list, key, change) {
+    saveCount++;
+    state.extraPlans = list;
     // An empty list now means "all deleted", not "never saved"
     state.extraPlansStored = true;
     const online = Boolean(GitHubSync.getCreds()?.token);
-    if (online) state.pending.extraPlans = true;
-    saveCache();
-    if (online) await pushExtraPlans();
-  }
-
-  async function saveExtraPlan(planObj) {
-    const st = getState();
-    const list = Array.isArray(st.extraPlans) ? [...st.extraPlans] : [];
-    const idx = list.findIndex(p => p.id === planObj.id);
-    if (idx >= 0) {
-      list[idx] = { ...list[idx], ...planObj };
-    } else {
-      list.push(planObj);
+    if (online) {
+      const queued = state.pending.races[key];
+      state.pending.races[key] = change.deleted || !queued || queued.deleted
+        ? change
+        : { item: change.item, changes: { ...queued.changes, ...change.changes } };
     }
-    await saveExtraPlans(list);
+    saveCache();
+    if (online) await pushRace(key);
   }
 
-  async function pushPlan() {
+  // list is what the screen shows; changes holds only the details that were altered
+  async function saveRace(list, original, changes) {
+    const key = original ? raceKey(original) : changes.id;
+    const item = { ...original, ...changes };
+    const next = applyRaceChange(list, key, { item, changes });
+    await storeRace(next, key, { item, changes });
+  }
+
+  async function deleteRace(list, race) {
+    const key = raceKey(race);
+    await storeRace(applyRaceChange(list, key, { deleted: true }), key, { deleted: true });
+  }
+
+  // A plan change: { fields: {...}, workouts: { id: {changed details} } }; null removes a detail
+  function mergePlanChange(a, b) {
+    const workouts = { ...a?.workouts };
+    Object.entries(b.workouts || {}).forEach(([id, w]) => { workouts[id] = { ...workouts[id], ...w }; });
+    return { fields: { ...a?.fields, ...b.fields }, workouts };
+  }
+
+  function applyPlanChange(plan, change) {
+    if (!change) return plan;
+    const next = { ...plan, ...change.fields };
+    if (Array.isArray(plan?.workouts)) {
+      next.workouts = plan.workouts.map(w => {
+        if (!change.workouts[w.id]) return w;
+        const merged = { ...w, ...change.workouts[w.id] };
+        Object.keys(merged).forEach(k => { if (merged[k] === null) delete merged[k]; });
+        return merged;
+      });
+    }
+    return next;
+  }
+
+  async function pushPlanFile(path) {
+    const change = state.pending.plans[path];
+    if (!change) return;
     try {
-      const plan = state.plan;
-      await GitHubSync.patchWithRetry(
-        // The file this plan was read from
-        state.planPath || PLAN_PATH,
-        (fresh) => ({ ...(fresh || {}), ...plan }),
-        'Update training plan'
-      );
-      state.pending.plan = false;
+      await GitHubSync.patchWithRetry(path, (fresh) => {
+        // Never write a plan file made of the changes alone
+        if (!fresh) throw new Error('Plan file is missing');
+        return applyPlanChange(fresh, change);
+      }, 'Update training plan');
+      if (state.pending.plans[path] === change) delete state.pending.plans[path];
       state.lastSyncedAt = new Date().toISOString();
     } catch (err) {
       console.warn('Plan not synced:', err.message);
@@ -179,46 +264,22 @@ const MoveState = (() => {
     saveCache();
   }
 
-  async function savePlan(changes) {
-    state.plan = { ...(state.plan || {}), ...changes };
+  // path is null for the active plan
+  async function savePlanChange(path, change) {
+    saveCount++;
+    const file = path || state.planPath || PLAN_PATH;
+    if (file === (state.planPath || PLAN_PATH)) state.plan = applyPlanChange(state.plan, change);
+    ['pastPlans', 'laterPlans'].forEach(store => {
+      if (state[store][file]) state[store][file] = applyPlanChange(state[store][file], change);
+    });
     const online = Boolean(GitHubSync.getCreds()?.token);
-    if (online) state.pending.plan = true;
+    if (online) state.pending.plans[file] = mergePlanChange(state.pending.plans[file], change);
     saveCache();
-    if (online) await pushPlan();
+    if (online) await pushPlanFile(file);
   }
 
-  async function savePlanMeta(planMeta) {
-    await savePlan(planMeta || {});
-  }
-
-  async function savePlanWorkouts(workouts) {
-    await savePlan({ workouts: Array.isArray(workouts) ? workouts : [] });
-  }
-
-  async function pushPastPlan(path) {
-    const changes = state.pending.pastPlans[path];
-    if (!changes) return;
-    try {
-      await GitHubSync.patchWithRetry(path, (fresh) => ({ ...(fresh || {}), ...changes }), 'Update plan file');
-      if (state.pending.pastPlans[path] === changes) delete state.pending.pastPlans[path];
-      state.lastSyncedAt = new Date().toISOString();
-    } catch (err) {
-      console.warn('Plan file not synced:', err.message);
-    }
-    saveCache();
-  }
-
-  // store is 'pastPlans' or 'laterPlans'
-  async function savePlanFile(store, path, changes) {
-    state[store][path] = { ...state[store][path], ...changes };
-    const online = Boolean(GitHubSync.getCreds()?.token);
-    if (online) state.pending.pastPlans[path] = { ...state.pending.pastPlans[path], ...changes };
-    saveCache();
-    if (online) await pushPastPlan(path);
-  }
-
-  const savePastPlan = (path, changes) => savePlanFile('pastPlans', path, changes);
-  const saveLaterPlan = (path, changes) => savePlanFile('laterPlans', path, changes);
+  const savePlanFields = (path, fields) => savePlanChange(path, { fields, workouts: {} });
+  const saveWorkout = (path, id, changes) => savePlanChange(path, { fields: {}, workouts: { [id]: changes } });
 
   async function importGarminActivities(activities) {
     const incoming = Array.isArray(activities) ? activities : [];
@@ -516,21 +577,25 @@ const MoveState = (() => {
       .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   }
 
+  // Lays a queued change over a list of activities
+  function applyActivity(list, { item, changes }) {
+    const existing = (list || []).find(a => a.id === item.id);
+    return upsertById(list, existing ? { ...existing, ...changes } : item);
+  }
+
   async function pushActivity(id) {
-    const item = state.pending.activities[id];
-    if (!item) return;
+    const change = state.pending.activities[id];
+    if (!change) return;
+    const { item } = change;
     try {
       const updated = await GitHubSync.patchWithRetry(
         ACTIVITIES_PATH,
-        (fresh) => ({ ...(fresh || {}), activities: upsertById(fresh?.activities, item) }),
+        (fresh) => ({ ...(fresh || {}), activities: applyActivity(fresh?.activities, change) }),
         item.deleted ? 'Delete activity' : `Save ${item.type} ${item.date}`
       );
       // Keep it queued if a newer change was made while this one was uploading
-      if (state.pending.activities[id]?.updatedAt === item.updatedAt) {
-        delete state.pending.activities[id];
-      }
-      state.activities = updated.activities;
-      Object.values(state.pending.activities).forEach(p => { state.activities = upsertById(state.activities, p); });
+      if (state.pending.activities[id] === change) delete state.pending.activities[id];
+      state.activities = Object.values(state.pending.activities).reduce(applyActivity, updated.activities);
       state.lastSyncedAt = new Date().toISOString();
     } catch (err) {
       console.warn('Activity not synced:', err.message);
@@ -538,21 +603,35 @@ const MoveState = (() => {
     saveCache();
   }
 
-  /** Adds, changes or (with deleted: true) removes an activity. */
-  async function saveActivity(patch) {
+  const isBlank = (v) => v === undefined || v === null || v === '';
+
+  /**
+   * Adds, changes or (with deleted: true) removes an activity. original is the
+   * activity as the form showed it; only what differs from it is saved.
+   */
+  async function saveActivity(patch, original) {
+    saveCount++;
     const now = new Date().toISOString();
     const existing = state.activities.find(a => a.id === patch.id);
+    const changed = !original ? patch : Object.fromEntries(Object.entries(patch).filter(([k, v]) =>
+      // Status and date are always a deliberate choice
+      k === 'id' || k === 'status' || k === 'date' ||
+      !(isBlank(v) && isBlank(original[k])) && v !== original[k]));
     const item = {
       id: `act_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       type: 'run',
       createdAt: now,
       ...existing,
-      ...patch,
+      ...changed,
       updatedAt: now
     };
     state.activities = upsertById(state.activities, item);
     // Always queued, so anything added before Setup is uploaded once connected
-    state.pending.activities[item.id] = item;
+    const queued = state.pending.activities[item.id];
+    state.pending.activities[item.id] = {
+      item,
+      changes: { ...queued?.changes, ...(existing ? changed : item), updatedAt: now }
+    };
     saveCache();
     if (GitHubSync.getCreds()?.token) await pushActivity(item.id);
   }
@@ -561,10 +640,11 @@ const MoveState = (() => {
     for (const id of Object.keys(state.pending.activities)) {
       await pushActivity(id);
     }
-    if (state.pending.plan) await pushPlan();
-    if (state.pending.extraPlans) await pushExtraPlans();
-    for (const path of Object.keys(state.pending.pastPlans)) {
-      await pushPastPlan(path);
+    for (const path of Object.keys(state.pending.plans)) {
+      await pushPlanFile(path);
+    }
+    for (const key of Object.keys(state.pending.races)) {
+      await pushRace(key);
     }
     for (const workoutId of Object.keys(state.pending.logs)) {
       await pushLog(workoutId);
@@ -595,7 +675,7 @@ const MoveState = (() => {
     return Array.from(keys);
   }
 
-  async function syncFromGitHub() {
+  async function readFromGitHub() {
     const creds = GitHubSync.getCreds();
     if (!creds || !creds.token) return false;
 
@@ -610,9 +690,9 @@ const MoveState = (() => {
     ]);
 
     // A missing file keeps the plan already loaded
-    if (planRes.data && !state.pending.plan) {
-      // Edits made while it was still a later plan stay on top
-      state.plan = { ...planRes.data, ...state.pending.pastPlans[due.path] };
+    if (planRes.data) {
+      // Edits not yet uploaded stay on top
+      state.plan = applyPlanChange(planRes.data, state.pending.plans[due.path]);
       state.planPath = due.path;
     }
     if (!state.plan && due.path !== PLAN_PATH) {
@@ -624,8 +704,8 @@ const MoveState = (() => {
 
     try {
       const extraRes = await GitHubSync.readJson(EXTRA_PLANS_PATH);
-      if (!state.pending.extraPlans && Array.isArray(extraRes.data?.plans)) {
-        state.extraPlans = extraRes.data.plans;
+      if (Array.isArray(extraRes.data?.plans)) {
+        state.extraPlans = applyPendingRaces(extraRes.data.plans);
         state.extraPlansStored = true;
       }
     } catch {
@@ -642,8 +722,7 @@ const MoveState = (() => {
     try {
       const actRes = await GitHubSync.readJson(ACTIVITIES_PATH);
       if (Array.isArray(actRes.data?.activities)) {
-        state.activities = actRes.data.activities;
-        Object.values(state.pending.activities).forEach(p => { state.activities = upsertById(state.activities, p); });
+        state.activities = Object.values(state.pending.activities).reduce(applyActivity, actRes.data.activities);
       }
     } catch {
       // Keep cached activities if offline
@@ -653,7 +732,7 @@ const MoveState = (() => {
     await Promise.all(PLAN_SCHEDULE.filter(p => p.raceDate < today && p.path !== due.path).map(async (p) => {
       try {
         const res = await GitHubSync.readJson(p.path);
-        if (res.data) state.pastPlans[p.path] = { ...res.data, ...state.pending.pastPlans[p.path] };
+        if (res.data) state.pastPlans[p.path] = applyPlanChange(res.data, state.pending.plans[p.path]);
       } catch {
         // Keep the cached copy if offline
       }
@@ -665,7 +744,7 @@ const MoveState = (() => {
       let plan = state.laterPlans[p.path];
       try {
         const res = await GitHubSync.readJson(p.path);
-        if (res.data) plan = { ...res.data, ...state.pending.pastPlans[p.path] };
+        if (res.data) plan = applyPlanChange(res.data, state.pending.plans[p.path]);
       } catch {
         // Keep the cached copy if offline
       }
@@ -695,6 +774,19 @@ const MoveState = (() => {
     return true;
   }
 
+  // A save made while reading could be hidden by older data, so read again
+  async function syncFromGitHub() {
+    let result = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = saveCount;
+      result = await readFromGitHub();
+      if (before === saveCount) break;
+    }
+    return result;
+  }
+
+  upgradePending();
+
   /**
    * Saves a manual log entry (done, moved, skipped). It stays in one week file:
    * the one that already holds it, otherwise the week of the planned date.
@@ -704,8 +796,9 @@ const MoveState = (() => {
     const weekKey = existing.length
       ? existing[existing.length - 1].weekKey
       : getIsoWeekKey(workout.date);
+    saveCount++;
+    // Only what changed is uploaded, so other details saved elsewhere survive
     const entry = {
-      ...(getLog(workout.id) || {}),
       id: `log_${workout.id}`,
       workoutId: workout.id,
       ...patch,
@@ -715,15 +808,15 @@ const MoveState = (() => {
     // Save on the device first so the screen responds immediately
     state.logsByWeek[weekKey] = upsertEntry(state.logsByWeek[weekKey], weekKey, entry);
     const online = Boolean(GitHubSync.getCreds()?.token);
-    if (online) state.pending.logs[workout.id] = { weekKey, entry };
+    if (online) state.pending.logs[workout.id] = { weekKey, entry: { ...state.pending.logs[workout.id]?.entry, ...entry } };
     saveCache();
     if (online) await pushLog(workout.id);
   }
 
   return {
     PLAN_SCHEDULE,
-    savePastPlan,
-    saveLaterPlan,
+    savePlanFields,
+    saveWorkout,
     getPlanWorkouts,
     findPlanOf,
     getState,
@@ -731,10 +824,8 @@ const MoveState = (() => {
     getIsoWeekKey,
     daysUntil,
     buildGeneratedWorkouts,
-    saveExtraPlan,
-    saveExtraPlans,
-    savePlanMeta,
-    savePlanWorkouts,
+    saveRace,
+    deleteRace,
     importGarminActivities,
     saveCache,
     estimateDistanceKm,

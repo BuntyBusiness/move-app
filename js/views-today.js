@@ -304,7 +304,7 @@ const ViewsToday = (() => {
       if (activity) patch.id = activity.id;
       // A back-dated new activity has happened; today's and future ones wait for Log
       else patch.status = date < todayStr ? 'done' : 'planned';
-      await saveAndRefresh(patch);
+      await saveAndRefresh(patch, activity);
     });
   }
 
@@ -326,7 +326,7 @@ const ViewsToday = (() => {
       const values = strength ? readStrength() : run ? readTimeAndDistance() : readOther(type);
       if (!values) return;
       if (run) values.pace = document.getElementById('act-pace').value.trim() || null;
-      await saveAndRefresh({ id: activity.id, ...values, status: 'done' });
+      await saveAndRefresh({ id: activity.id, ...values, status: 'done' }, activity);
     });
   }
 
@@ -349,8 +349,8 @@ const ViewsToday = (() => {
   }
 
   // Shows the change straight away, then again once the upload has finished
-  async function saveAndRefresh(patch) {
-    const saving = MoveState.saveActivity(patch);
+  async function saveAndRefresh(patch, original) {
+    const saving = MoveState.saveActivity(patch, original);
     closeSheet();
     window.MoveApp?.renderCurrentTab();
     await saving;

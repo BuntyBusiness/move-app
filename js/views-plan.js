@@ -101,13 +101,8 @@ const ViewsPlan = (() => {
   }
 
   async function saveEvent(race, changes) {
-    const list = [...getSavedEvents()];
-    const base = race.saved || {};
-    const item = { ...base, ...changes, id: base.id || `event-${Date.now()}` };
-    const idx = race.saved ? list.findIndex(p => (p.id || p.name) === (base.id || base.name)) : -1;
-    if (idx >= 0) list[idx] = item;
-    else list.push(item);
-    await MoveState.saveExtraPlans(list);
+    const patch = race.saved?.id ? changes : { ...changes, id: `event-${Date.now()}` };
+    await MoveState.saveRace(getSavedEvents(), race.saved || null, race.saved ? patch : { ...race, ...patch });
   }
 
   // Shows the change straight away, then again once the upload has finished
@@ -144,8 +139,7 @@ const ViewsPlan = (() => {
     document.getElementById('cancel-ev-btn').addEventListener('click', ViewsToday.closeSheet);
     document.getElementById('delete-ev-btn')?.addEventListener('click', () => {
       if (!window.confirm('Delete this race?')) return;
-      const key = (p) => p.id || p.name;
-      refreshAfter(MoveState.saveExtraPlans(getSavedEvents().filter(p => key(p) !== key(race.saved))));
+      refreshAfter(MoveState.deleteRace(getSavedEvents(), race.saved));
     });
     document.getElementById('save-ev-btn').addEventListener('click', () => {
       const value = (id) => document.getElementById(id).value.trim();
@@ -159,10 +153,14 @@ const ViewsPlan = (() => {
       if (!fields.name) return;
       if (!locked) fields.raceDate = value('ev-date');
 
+      // Only the details that were altered are saved
+      const changed = !race ? fields : Object.fromEntries(Object.entries(fields)
+        .filter(([k, v]) => v !== String(item[k] ?? '').trim()));
+      if (race && !Object.keys(changed).length) return ViewsToday.closeSheet();
+
       let saving;
-      if (race?.active) saving = MoveState.savePlanMeta(fields);
-      else if (race?.path) saving = MoveState.savePastPlan(race.path, fields);
-      else saving = saveEvent(race || {}, fields);
+      if (race?.active || race?.path) saving = MoveState.savePlanFields(race.path || null, changed);
+      else saving = saveEvent(race || {}, changed);
       refreshAfter(saving);
     });
   }
@@ -232,12 +230,11 @@ const ViewsPlan = (() => {
       let saving;
       if (run) {
         const current = MoveState.resolveWorkout(run);
-        saving = MoveState.saveWorkoutLog(run, {
-          status: 'done',
-          distanceKm: current.actualDistanceKm ?? current.estimatedKm,
-          duration: time,
-          pace: time === current.log?.duration ? current.log.pace : null
-        });
+        // An already logged run keeps its distance; a new time drops the old pace
+        const patch = { status: 'done', duration: time };
+        if (current.log?.status !== 'done') patch.distanceKm = current.actualDistanceKm ?? current.estimatedKm;
+        if (time !== current.log?.duration) patch.pace = null;
+        saving = MoveState.saveWorkoutLog(run, patch);
       } else {
         saving = saveEvent(race, { finishTime: time || '' });
       }
