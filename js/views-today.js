@@ -118,6 +118,8 @@ const ViewsToday = (() => {
   }
 
   function openLogSheet(workout) {
+    // A race can still be given its official time
+    if (workout.garmin && !workout.isRace) return ViewsGarmin.openLinked(workout.garmin);
     const defaultDist = workout.actualDistanceKm ?? workout.estimatedKm ?? '';
     const defaultTime = workout.actualDuration || (workout.isRace ? '' : formatMinutesToHms(workout.minutes));
     openSheet(
@@ -150,6 +152,7 @@ const ViewsToday = (() => {
   }
 
   function openMoveSheet(workout) {
+    if (workout.garmin) return ViewsGarmin.openLinked(workout.garmin);
     openSheet(
       '<p class="eyebrow">Reschedule Run</p>' +
       '<h2>Move ' + esc(workout.type) + '</h2>' +
@@ -168,8 +171,6 @@ const ViewsToday = (() => {
       if (window.MoveApp) window.MoveApp.renderCurrentTab();
     });
   }
-
-  let notice = null; // short message that survives a re-render
 
   // Accepts 35, 35.5, 35:00 (min:sec) or 1:05:00
   function parseDuration(raw) {
@@ -284,7 +285,8 @@ const ViewsToday = (() => {
         : type === 'run'
           ? timeAndDistanceFields(activity) + field('act-note', 'Note (optional)', activity?.note || '', 'type="text"')
           : otherFields(type, activity)) +
-      sheetButtons('Save ' + noun, activity ? '<button id="delete-act-btn" class="btn btn-secondary" type="button">Delete ' + noun + '</button>' : '')
+      sheetButtons('Save ' + noun, (activity?.garmin ? '<button id="unlink-btn" class="btn btn-secondary" type="button">Unlink Garmin</button>' : '') +
+        (activity ? '<button id="delete-act-btn" class="btn btn-secondary" type="button">Delete ' + noun + '</button>' : ''))
     );
 
     // Changing type keeps the date, time and note already typed
@@ -294,6 +296,7 @@ const ViewsToday = (() => {
       kept.forEach(([id, value]) => { document.getElementById(id).value = value; });
     });
     document.getElementById('cancel-act-btn').addEventListener('click', closeSheet);
+    document.getElementById('unlink-btn')?.addEventListener('click', () => ViewsGarmin.unlink(activity.garmin.id));
     document.getElementById('delete-act-btn')?.addEventListener('click', () => {
       if (window.confirm('Delete this ' + noun.toLowerCase() + '?')) saveAndRefresh({ id: activity.id, deleted: true });
     });
@@ -307,6 +310,8 @@ const ViewsToday = (() => {
       if (strength) patch.name = document.getElementById('act-name').value.trim();
       if (strength || type === 'run') patch.note = document.getElementById('act-note').value.trim();
       if (activity) patch.id = activity.id;
+      // Keep the typed date underneath, so unlinking brings it back
+      if (activity?.garmin && date === activity.date) delete patch.date;
       // A back-dated new activity has happened; today's and future ones wait for Log
       else patch.status = date < todayStr ? 'done' : 'planned';
       await saveAndRefresh(patch, activity);
@@ -314,6 +319,7 @@ const ViewsToday = (() => {
   }
 
   function openActivityLogSheet(activity) {
+    if (activity.garmin) return ViewsGarmin.openLinked(activity.garmin);
     const type = activity.type;
     const strength = isStrength(activity);
     const run = type === 'run';
@@ -336,6 +342,7 @@ const ViewsToday = (() => {
   }
 
   function openActivityMoveSheet(activity) {
+    if (activity.garmin) return ViewsGarmin.openLinked(activity.garmin);
     const noun = activityNoun(activity);
     openSheet(
       '<p class="eyebrow">Reschedule ' + noun + '</p>' +
@@ -380,7 +387,8 @@ const ViewsToday = (() => {
     const km = activity.distanceKm;
     const summary = [
       !km ? '' : activity.type === 'swim' ? Math.round(km * 1000) + ' m' : km + ' km',
-      activity.climbM ? activity.climbM + ' m climb' : '',
+      // Garmin runs show climb on the line below
+      activity.climbM && !activity.stats ? activity.climbM + ' m climb' : '',
       activity.duration
     ].filter(Boolean).join(' · ');
     const strength = isStrength(activity);
@@ -396,6 +404,7 @@ const ViewsToday = (() => {
       (!activity.note ? ''
         : strength ? '<button type="button" class="session-open act-view-btn muted" data-aid="' + esc(activity.id) + '">View session ›</button>'
         : '<p class="muted" style="margin:4px 0 0;white-space:pre-line;">' + esc(activity.note) + '</p>') +
+      ViewsGarmin.statsLine(activity.stats) +
       actionButtons('act', 'data-aid="' + esc(activity.id) + '"', activity.status) +
       '</div>'
     );
@@ -410,7 +419,7 @@ const ViewsToday = (() => {
     on('view', a => ViewsStrength.openNoteSheet(a));
     on('edit', openActivitySheet);
     on('move', openActivityMoveSheet);
-    on('skip', a => saveAndRefresh({ id: a.id, status: a.status === 'skipped' ? 'planned' : 'skipped' }));
+    on('skip', a => a.garmin ? ViewsGarmin.openLinked(a.garmin) : saveAndRefresh({ id: a.id, status: a.status === 'skipped' ? 'planned' : 'skipped' }));
   }
 
   function renderTodayActivityCard(workout) {
@@ -427,6 +436,7 @@ const ViewsToday = (() => {
       typeLabel(workout.type) +
       '<span class="eyebrow" style="margin:0;white-space:nowrap;">' + esc(targetSummary) + '</span></div>' +
       (workout.details ? '<p class="muted" style="margin:4px 0 0;">' + esc(workout.details) + '</p>' : '') +
+      ViewsGarmin.statsLine(workout.garmin) +
       actionButtons('today', 'data-wid="' + esc(workout.id) + '"', workout.status) +
       '</div>'
     );
@@ -438,9 +448,9 @@ const ViewsToday = (() => {
     const plan = st.plan;
     const actionRow =
       '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
+      (ViewsCalendar.isWide() ? '<button id="garmin-btn" type="button" class="btn btn-secondary btn-compact-add">+ Garmin</button>' : '') +
       '<button id="add-activity-btn" type="button" class="btn btn-primary btn-compact-add">+ Add</button>' +
       '</div>';
-    // Garmin upload is hidden until it is redesigned (G1)
     const addedToday = MoveState.getActivities().filter(a => a.date === todayStr);
     const strengthToday = MoveState.getStrengthSessions().filter(s => s.effectiveDate === todayStr);
     const addedHtml = strengthToday.map(s => ViewsStrength.renderCard(s, 'Today · ' + todayStr)).join('') +
@@ -471,39 +481,10 @@ const ViewsToday = (() => {
     });
 
     document.getElementById('add-activity-btn')?.addEventListener('click', () => openActivitySheet());
+    document.getElementById('garmin-btn')?.addEventListener('click', ViewsGarmin.chooseFile);
     bindActivityEvents();
     ViewsPlan.bindRaceEvents();
     ViewsStrength.bindEvents();
-
-    const csvInput = document.getElementById('garmin-csv-input');
-    const statusEl = document.getElementById('garmin-upload-status');
-    csvInput?.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      if (statusEl) {
-        statusEl.classList.remove('hidden');
-        statusEl.textContent = 'Reading Garmin CSV…';
-      }
-      try {
-        const text = await file.text();
-        const parser = typeof GarminParser !== 'undefined' ? GarminParser : null;
-        const parseFn = parser && (typeof parser.parseCsv === 'function' ? parser.parseCsv : parser.parse);
-        if (typeof parseFn === 'function') {
-          const parsed = parseFn.call(parser, text);
-          if (typeof MoveState.importGarminActivities === 'function') await MoveState.importGarminActivities(parsed);
-          else {
-            MoveState.getState().garminActivities = parsed;
-            MoveState.saveCache();
-          }
-          notice = { text: 'Imported ' + (Array.isArray(parsed) ? parsed.length : 0) + ' runs.', at: Date.now() };
-        }
-        if (window.MoveApp) window.MoveApp.renderCurrentTab();
-      } catch (err) {
-        if (statusEl) statusEl.textContent = 'Upload failed: ' + err.message;
-      } finally {
-        e.target.value = '';
-      }
-    });
 
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();
@@ -525,6 +506,7 @@ const ViewsToday = (() => {
     document.querySelectorAll('.today-skip-btn').forEach(btn => btn.addEventListener('click', async () => {
       const w = findWorkout(btn.dataset.wid);
       if (!w) return;
+      if (w.garmin) return ViewsGarmin.openLinked(w.garmin);
       await MoveState.saveWorkoutLog(w, { status: w.status === 'skipped' ? 'planned' : 'skipped' });
       if (window.MoveApp) window.MoveApp.renderCurrentTab();
     }));

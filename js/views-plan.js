@@ -65,7 +65,10 @@ const ViewsPlan = (() => {
     addPlan(st.plan, { active: true });
     MoveState.PLAN_SCHEDULE.forEach(p => addPlan(st.pastPlans[p.path], { path: p.path }));
     saved.forEach(e => {
-      if (!races.some(r => r.id === e.id || (r.plan && r.raceDate === e.raceDate))) races.push({ ...e, saved: e });
+      if (races.some(r => r.id === e.id || (r.plan && r.raceDate === e.raceDate))) return;
+      const garmin = MoveState.garminFor('race', e.id, e.name);
+      // A typed finish time is the official one and stays
+      races.push({ ...e, saved: e, ...(garmin ? { garmin, finishTime: e.finishTime || garmin.duration } : {}) });
     });
     return races;
   }
@@ -89,13 +92,13 @@ const ViewsPlan = (() => {
   const raceId = (race) => String(race.id || race.name);
 
   // A finish time typed before statuses existed also means done
-  const raceStatus = (race) => race.saved?.status || (race.finishTime ? 'done' : 'planned');
+  const raceStatus = (race) => race.garmin ? 'done' : race.saved?.status || (race.finishTime ? 'done' : 'planned');
 
   // "21.1 km" as a number; null if there is none
   const raceKm = (race) => parseFloat(String(race.distance || '').replace(',', '.')) || null;
 
   // What was run: the logged distance, otherwise the race distance
-  const doneKm = (race) => race.saved?.distanceKm ?? raceKm(race);
+  const doneKm = (race) => race.garmin?.distanceKm ?? race.saved?.distanceKm ?? raceKm(race);
 
   function renderRaceCard(race, label) {
     const status = raceStatus(race);
@@ -113,6 +116,7 @@ const ViewsPlan = (() => {
           <span class="eyebrow" style="margin:0;white-space:nowrap;">${esc(summary)}</span>
         </div>
         ${details ? `<p class="muted" style="margin:4px 0 0;">${esc(details)}</p>` : ''}
+        ${ViewsGarmin.statsLine(race.garmin)}
         ${ViewsToday.actionButtons('race', `data-rid="${esc(raceId(race))}"`, status, true)}
       </div>
     `;
@@ -158,7 +162,7 @@ const ViewsPlan = (() => {
     }));
     on('log', openRaceLog);
     on('edit', openEditor);
-    on('skip', race => refreshAfter(saveEvent(race, { status: raceStatus(race) === 'skipped' ? 'planned' : 'skipped' })));
+    on('skip', race => race.garmin ? ViewsGarmin.openLinked(race.garmin) : refreshAfter(saveEvent(race, { status: raceStatus(race) === 'skipped' ? 'planned' : 'skipped' })));
   }
 
   // The time logged for the race run, otherwise one typed on the race itself
@@ -167,9 +171,9 @@ const ViewsPlan = (() => {
     if (run) {
       const done = MoveState.resolveWorkout(run);
       if (done.status !== 'done') return '';
-      return (done.garmin ? done.garmin.duration : done.log?.duration) || '';
+      return done.actualDuration && (done.garmin || done.log?.duration) ? done.actualDuration : '';
     }
-    return race.saved?.status === 'skipped' ? '' : race.finishTime || '';
+    return raceStatus(race) === 'skipped' ? '' : race.finishTime || '';
   }
 
   // h:mm:ss, or mm:ss from 10 minutes up (so "2:05" is not read as two minutes)
@@ -180,7 +184,8 @@ const ViewsPlan = (() => {
 
   async function saveEvent(race, changes) {
     const patch = race.saved?.id ? changes : { ...changes, id: `event-${Date.now()}` };
-    await MoveState.saveRace(getSavedEvents(), race.saved || null, race.saved ? patch : { ...race, ...patch });
+    const { garmin, ...plain } = race;
+    await MoveState.saveRace(getSavedEvents(), race.saved || null, race.saved ? patch : { ...plain, ...patch });
   }
 
   // Shows the change straight away, then again once the upload has finished
@@ -209,12 +214,14 @@ const ViewsPlan = (() => {
       ${field('ev-notes', 'Notes', item.notes, 'type="text" placeholder="Course notes, start time, focus..."')}
       <div class="btn-stack">
         <button id="save-ev-btn" class="btn btn-primary" type="button">Save Race</button>
+        ${race?.garmin ? '<button id="unlink-btn" class="btn btn-secondary" type="button">Unlink Garmin</button>' : ''}
         ${race && !locked ? '<button id="delete-ev-btn" class="btn btn-secondary" type="button">Delete Race</button>' : ''}
         <button id="cancel-ev-btn" class="btn btn-ghost" type="button">Cancel</button>
       </div>
     `);
 
     document.getElementById('cancel-ev-btn').addEventListener('click', ViewsToday.closeSheet);
+    document.getElementById('unlink-btn')?.addEventListener('click', () => ViewsGarmin.unlink(race.garmin.id));
     document.getElementById('delete-ev-btn')?.addEventListener('click', () => {
       if (!window.confirm('Delete this race?')) return;
       refreshAfter(MoveState.deleteRace(getSavedEvents(), race.saved));
@@ -255,10 +262,11 @@ const ViewsPlan = (() => {
         .map(r => {
           const done = r.status === 'done';
           const km = done ? r.actualDistanceKm : r.estimatedKm;
-          const time = done ? (r.garmin ? r.garmin.duration : r.log?.duration) : '';
+          const time = done && (r.garmin || r.log?.duration) ? r.actualDuration : '';
           const detail = [r.effectiveDate, km ? `${km} km` : '', time].filter(Boolean).join(' · ');
           return `<div class="tick-row">
-            <div class="tick-text"><strong>${esc(r.type)}</strong><div class="muted">${esc(detail)}</div></div>
+            <div class="tick-text"><strong>${esc(r.type)}</strong><div class="muted">${esc(detail)}</div>${ViewsGarmin.statsLine(r.garmin)}
+              ${r.garmin ? `<button type="button" class="plan-text-action past-unlink-btn" data-gid="${esc(r.garmin.id)}">Unlink Garmin</button>` : ''}</div>
             ${ViewsToday.statusBadge(done ? 'done' : 'skipped')}
           </div>`;
         }).join('')}
@@ -297,6 +305,7 @@ const ViewsPlan = (() => {
     document.getElementById('bottom-sheet').scrollTop = 0;
 
     document.getElementById('close-ev-btn').addEventListener('click', ViewsToday.closeSheet);
+    document.querySelectorAll('.past-unlink-btn').forEach(btn => btn.addEventListener('click', () => ViewsGarmin.unlink(btn.dataset.gid)));
     document.getElementById('edit-ev-btn').addEventListener('click', () => openEditor(race));
     document.getElementById('save-finish-btn')?.addEventListener('click', () => {
       const raw = document.getElementById('ev-finish').value.trim();

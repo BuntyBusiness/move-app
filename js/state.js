@@ -33,6 +33,7 @@ const MoveState = (() => {
   }
 
   if (!Array.isArray(state.activities)) state.activities = [];
+  if (!state.pending.garmin) state.pending.garmin = {};
   if (!state.pending.activities) state.pending.activities = {};
   // Sets ticked off during a session, kept on this device only
   if (!state.ticks) state.ticks = {};
@@ -84,7 +85,7 @@ const MoveState = (() => {
 
   function hasPending() {
     const p = state.pending;
-    return [p.logs, p.activities, p.plans, p.races].some(queue => Object.keys(queue).length);
+    return [p.logs, p.activities, p.plans, p.races, p.garmin].some(queue => Object.keys(queue).length);
   }
 
   function getTodayStr() {
@@ -293,50 +294,113 @@ const MoveState = (() => {
   const addWorkout = (path, workout) => saveWorkout(path, workout.id, { ...workout, _add: true });
   const deleteWorkout = (path, id) => saveWorkout(path, id, { _delete: true });
 
-  async function importGarminActivities(activities) {
-    const incoming = Array.isArray(activities) ? activities : [];
-    const st = getState();
-    const existing = Array.isArray(st.garminActivities) ? [...st.garminActivities] : [];
+  // The saved Garmin run that belongs to one run or race
+  const garminFor = (kind, ...ids) => (state.garminActivities || [])
+    .find(g => g.link?.kind === kind && ids.includes(g.link.id)) || null;
 
-    incoming.forEach(item => {
-      if (!item || !item.date) return;
-      const idx = existing.findIndex(g =>
-        (item.id && g.id === item.id) ||
-        (g.date === item.date && (g.title || '') === (item.title || ''))
-      );
-      if (idx >= 0) existing[idx] = { ...existing[idx], ...item };
-      else existing.push(item);
-    });
+  // Lays queued Garmin changes (by run) over a list of runs
+  function applyGarmin(list, changes) {
+    return Object.values(changes).reduce((acc, change) => {
+      const existing = acc.find(g => g.id === change.id);
+      return upsertById(acc, { ...existing, ...change });
+    }, list || []).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  }
 
-    existing.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    st.garminActivities = existing;
-    saveCache();
-
-    if (GitHubSync.getCreds()?.token) {
+  async function pushGarmin() {
+    const changes = { ...state.pending.garmin };
+    if (!Object.keys(changes).length) return;
+    try {
       const updated = await GitHubSync.patchWithRetry(
         GARMIN_PATH,
-        (fresh) => {
-          const base = Array.isArray(fresh?.activities) ? [...fresh.activities] : [];
-          incoming.forEach(item => {
-            if (!item || !item.date) return;
-            const idx = base.findIndex(g =>
-              (item.id && g.id === item.id) ||
-              (g.date === item.date && (g.title || '') === (item.title || ''))
-            );
-            if (idx >= 0) base[idx] = { ...base[idx], ...item };
-            else base.push(item);
-          });
-          base.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-          return { ...(fresh || {}), activities: base };
-        },
-        `Import ${incoming.length} Garmin activities`
+        (fresh) => ({ ...(fresh || {}), activities: applyGarmin(fresh?.activities, changes) }),
+        'Save Garmin runs'
       );
-      if (updated && Array.isArray(updated.activities)) {
-        st.garminActivities = updated.activities;
-      }
-      st.lastSyncedAt = new Date().toISOString();
-      saveCache();
+      Object.entries(changes).forEach(([id, c]) => {
+        if (state.pending.garmin[id] === c) delete state.pending.garmin[id];
+      });
+      state.garminActivities = applyGarmin(updated.activities, state.pending.garmin);
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Garmin not synced:', err.message);
     }
+    saveCache();
+  }
+
+  // All queued added activities in one upload
+  async function pushActivities() {
+    const changes = { ...state.pending.activities };
+    if (!Object.keys(changes).length) return;
+    try {
+      const updated = await GitHubSync.patchWithRetry(
+        ACTIVITIES_PATH,
+        (fresh) => ({ ...(fresh || {}), activities: Object.values(changes).reduce(applyActivity, fresh?.activities || []) }),
+        'Save activities'
+      );
+      Object.entries(changes).forEach(([id, c]) => {
+        if (state.pending.activities[id] === c) delete state.pending.activities[id];
+      });
+      state.activities = Object.values(state.pending.activities).reduce(applyActivity, updated.activities);
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Activities not synced:', err.message);
+    }
+    saveCache();
+  }
+
+  // A Garmin run kept as an added activity of its own
+  function queueExtraRun(run) {
+    const now = new Date().toISOString();
+    const item = {
+      id: `act_${run.id}`,
+      type: 'run',
+      date: run.date,
+      status: 'done',
+      duration: run.duration,
+      distanceKm: run.distanceKm,
+      pace: run.avgPace || null,
+      climbM: run.ascentM,
+      garminId: run.id,
+      deleted: false,
+      createdAt: run.timestamp,
+      updatedAt: now
+    };
+    state.activities = upsertById(state.activities, item);
+    state.pending.activities[item.id] = { item, changes: item };
+    return { kind: 'extra', id: item.id };
+  }
+
+  function queueGarmin(change) {
+    state.garminActivities = applyGarmin(state.garminActivities, { [change.id]: change });
+    state.pending.garmin[change.id] = { ...state.pending.garmin[change.id], ...change };
+  }
+
+  async function uploadGarmin() {
+    saveCache();
+    if (!GitHubSync.getCreds()?.token) return;
+    await pushActivities();
+    await pushGarmin();
+  }
+
+  // choices: [{ run, choice }], choice being "extra", "ignore" or "kind:id"
+  async function saveGarminImport(choices) {
+    saveCount++;
+    choices.forEach(({ run, choice }) => {
+      const [kind, ...id] = choice.split(':');
+      const link = choice === 'ignore' ? null
+        : choice === 'extra' ? queueExtraRun(run)
+        : { kind, id: id.join(':') };
+      queueGarmin({ ...run, link, ignored: choice === 'ignore' });
+    });
+    await uploadGarmin();
+  }
+
+  // The planned run goes back to how it was; the Garmin run becomes an extra run
+  async function unlinkGarmin(garminId) {
+    const run = state.garminActivities.find(g => g.id === garminId);
+    if (!run) return;
+    saveCount++;
+    queueGarmin({ id: run.id, link: queueExtraRun(run) });
+    await uploadGarmin();
   }
 
   function loadCache() {
@@ -373,7 +437,8 @@ const MoveState = (() => {
   function findPlanOf(workoutId) {
     const has = (plan) => (plan?.workouts || []).some(w => w.id === workoutId);
     if (has(state.plan)) return { plan: state.plan, path: null };
-    const found = getLaterPlanEntries().find(([, plan]) => has(plan));
+    const found = getLaterPlanEntries().find(([, plan]) => has(plan))
+      || Object.entries(state.pastPlans).find(([, plan]) => has(plan));
     return found ? { path: found[0], plan: found[1] } : null;
   }
 
@@ -446,10 +511,10 @@ const MoveState = (() => {
     const isRace = isRaceRun(workout);
     const racePlan = isRace ? findPlanOf(workout.id)?.plan : null;
     const minutes = racePlan ? goalMinutes(ViewsPlan.raceGoal(racePlan)) : workout.minutes;
-    // A moved date stays in force after the run is logged or skipped
-    const effectiveDate = log?.movedToDate || workout.date;
-
-    const garminMatch = (state.garminActivities || []).find(g => g.date === effectiveDate) || null;
+    // A linked Garmin run puts the run on the day it was done; otherwise a
+    // moved date stays in force after the run is logged or skipped
+    const garminMatch = garminFor('plan', workout.id);
+    const effectiveDate = garminMatch?.date || log?.movedToDate || workout.date;
     const estimatedKm = estimateDistanceKm(workout);
 
     let status = 'planned';
@@ -470,12 +535,13 @@ const MoveState = (() => {
       actualPace = log.pace || null;
     }
 
-    // Garmin always overrides manual completion/actuals when present on the effective date
+    // Garmin replaces typed values, but never an official race finish time
     if (garminMatch) {
+      const official = isRace && log?.status === 'done' && log.duration;
       status = 'done';
       source = 'garmin';
       actualDistanceKm = garminMatch.distanceKm;
-      actualDuration = garminMatch.duration;
+      actualDuration = official || garminMatch.duration;
       actualPace = garminMatch.avgPace ? `${garminMatch.avgPace}/km` : null;
     }
 
@@ -586,6 +652,15 @@ const MoveState = (() => {
       .filter(a => !a.deleted)
       // Runs saved before statuses existed: done only if they were back-dated when added
       .map(a => a.status ? a : { ...a, status: a.createdAt && a.date < localDate(a.createdAt) ? 'done' : 'planned' })
+      .map(a => {
+        const garmin = garminFor('added', a.id);
+        if (garmin) {
+          return { ...a, garmin, stats: garmin, date: garmin.date, status: 'done', duration: garmin.duration,
+            distanceKm: garmin.distanceKm, pace: garmin.avgPace || null, climbM: garmin.ascentM };
+        }
+        const stats = a.garminId && state.garminActivities.find(g => g.id === a.garminId);
+        return stats ? { ...a, stats } : a;
+      })
       .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   }
 
@@ -649,6 +724,7 @@ const MoveState = (() => {
   }
 
   async function pushPending() {
+    await pushGarmin();
     for (const id of Object.keys(state.pending.activities)) {
       await pushActivity(id);
     }
@@ -711,7 +787,7 @@ const MoveState = (() => {
       state.plan = (await GitHubSync.readJson(PLAN_PATH)).data;
     }
     if (garminRes.data && Array.isArray(garminRes.data.activities)) {
-      state.garminActivities = garminRes.data.activities;
+      state.garminActivities = applyGarmin(garminRes.data.activities, state.pending.garmin);
     }
 
     try {
@@ -840,7 +916,9 @@ const MoveState = (() => {
     buildGeneratedWorkouts,
     saveRace,
     deleteRace,
-    importGarminActivities,
+    saveGarminImport,
+    unlinkGarmin,
+    garminFor,
     saveCache,
     estimateDistanceKm,
     formatPaceFromMinutes,

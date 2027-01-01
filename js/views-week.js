@@ -106,11 +106,13 @@ const ViewsWeek = (() => {
       <p id="edit-w-error" class="muted hidden" role="alert">Enter the time as h:mm:ss, for example 0:45:00, or minutes, for example 45.</p>
       <div class="btn-stack">
         <button id="save-edit-w-btn" class="btn btn-primary" type="button">Save Changes</button>
+        ${workout.garmin ? '<button id="unlink-btn" class="btn btn-secondary" type="button">Unlink Garmin</button>' : ''}
         ${workout.addedByHand && ViewsCalendar.isWide() ? '<button id="delete-w-btn" class="btn btn-secondary" type="button">Delete Run</button>' : ''}
         <button id="cancel-edit-w-btn" class="btn btn-ghost" type="button">Cancel</button>
       </div>
     `);
 
+    document.getElementById('unlink-btn')?.addEventListener('click', () => ViewsGarmin.unlink(workout.garmin.id));
     document.getElementById('delete-w-btn')?.addEventListener('click', async () => {
       if (!window.confirm('Delete this run?')) return;
       const source = MoveState.findPlanOf(workout.id);
@@ -243,7 +245,7 @@ const ViewsWeek = (() => {
   function allActivityLine(workouts, sessions, activities, races) {
     const done = [
       ...workouts.filter(w => w.status === 'done')
-        .map(w => ({ secs: seconds(w.actualDuration), km: w.actualDistanceKm })),
+        .map(w => ({ secs: seconds(w.actualDuration), km: w.actualDistanceKm, climb: w.garmin?.ascentM })),
       // A time typed on the session beats its set minutes
       ...sessions.filter(s => s.status === 'done')
         .map(s => ({ secs: seconds(s.log?.duration) || (s.minutes || 0) * 60 })),
@@ -253,7 +255,7 @@ const ViewsWeek = (() => {
         climb: a.climbM
       })),
       ...races.filter(r => ViewsPlan.raceStatus(r) === 'done')
-        .map(r => ({ secs: seconds(r.finishTime), km: ViewsPlan.doneKm(r) }))
+        .map(r => ({ secs: seconds(r.finishTime), km: ViewsPlan.doneKm(r), climb: r.garmin?.ascentM }))
     ];
     const total = (key) => done.reduce((sum, item) => sum + (Number(item[key]) || 0), 0);
     const mins = Math.round(total('secs') / 60);
@@ -285,6 +287,7 @@ const ViewsWeek = (() => {
           <span class="eyebrow" style="margin:0;white-space:nowrap;">${esc(actualOrTarget)}</span>
         </div>
         ${w.details ? `<p class="muted" style="margin:4px 0 0;">${esc(w.details)}</p>` : ''}
+        ${ViewsGarmin.statsLine(w.garmin)}
 
         <div class="icon-action-row">
           <button type="button" class="icon-action-btn ${w.status === 'done' ? 'is-done' : ''} week-log-btn" data-wid="${esc(w.id)}" aria-label="${w.status === 'done' ? 'Edit log' : 'Log run'}" title="${w.status === 'done' ? 'Edit Log' : 'Log Run'}">
@@ -451,6 +454,7 @@ const ViewsWeek = (() => {
       btn.addEventListener('click', async () => {
         const w = findWorkout(btn.dataset.wid);
         if (!w) return;
+        if (w.garmin) return ViewsGarmin.openLinked(w.garmin);
         const nextStatus = w.status === 'skipped' ? 'planned' : 'skipped';
         await MoveState.saveWorkoutLog(w, { status: nextStatus });
         if (window.MoveApp) window.MoveApp.renderCurrentTab();
