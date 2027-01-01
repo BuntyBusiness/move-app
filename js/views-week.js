@@ -9,6 +9,8 @@ const ViewsWeek = (() => {
     undo: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>'
   };
 
+  const BACK_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10a6 6 0 0 1 0 12h-3"></path></svg>';
+
   function parseIsoDateLocal(dateStr) {
     if (!dateStr) return null;
     const parts = dateStr.split('-').map(Number);
@@ -266,7 +268,8 @@ const ViewsWeek = (() => {
       km ? `${km.toFixed(1)} km on foot` : '',
       climb ? `${climb} m climb` : ''
     ].filter(Boolean);
-    return parts.length ? `<p class="muted" style="margin:2px 0 0;">All activity: ${parts.join(' · ')}</p>` : '';
+    // Always there, so the header does not shift from week to week
+    return `<p class="muted" style="margin:0;padding-left:8px;">All activity: ${parts.join(' · ') || '–'}</p>`;
   }
 
   function renderWorkoutRow(w) {
@@ -346,11 +349,18 @@ const ViewsWeek = (() => {
     const firstWeek = Math.min(1, ...usedWeeks);
     const lastWeek = Math.max(totalWeeks, ...usedWeeks);
     const inPlan = selectedWeek >= 1 && selectedWeek <= totalWeeks;
-    const showArrows = firstWeek < 1 || lastWeek > totalWeeks;
     const arrow = (step, symbol, label) => {
       const target = selectedWeek + step;
-      return `<button type="button" class="btn btn-secondary btn-compact-add week-arrow" data-week="${target}" aria-label="${label}" ${target < firstWeek || target > lastWeek ? 'disabled style="opacity:0.35;"' : ''}>${symbol}</button>`;
+      const off = target < firstWeek || target > lastWeek;
+      return `<button type="button" class="week-arrow" data-week="${target}" aria-label="${label}" ${off ? 'disabled' : ''} style="width:32px;height:44px;padding:0;border:0;background:none;color:inherit;font-size:24px;${off ? 'opacity:0.35;' : ''}">${symbol}</button>`;
     };
+
+    // Fixed width, so the arrows stay put. Away from this week, the date leads back to it.
+    const rangeLabel = esc(getWeekRangeLabel(plan, selectedWeek));
+    const dateStyle = 'width:148px;height:44px;margin:0;padding:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:18px;font-weight:700;white-space:nowrap;';
+    const dateControl = selectedWeek === currentWeek
+      ? `<h2 style="${dateStyle}">${rangeLabel}</h2>`
+      : `<button type="button" class="week-home" aria-label="${rangeLabel}. Back to this week" style="${dateStyle}border:0;background:none;color:inherit;font-family:inherit;">${rangeLabel}${BACK_ICON}</button>`;
 
     const weekWorkouts = resolvedAll.filter(w => w.week === selectedWeek);
     const weekEstKm = weekWorkouts.reduce((sum, w) => sum + (w.estimatedKm || 0), 0);
@@ -377,11 +387,10 @@ const ViewsWeek = (() => {
 
       <div style="padding:0 2px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <h2 style="margin:0;">${esc(getWeekRangeLabel(plan, selectedWeek))}</h2>
-        <div style="display:flex;align-items:center;gap:8px;">
-          ${inPlan || weekWorkouts.length ? `<span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>` : ''}
-          ${showArrows ? arrow(-1, '‹', 'Previous week') + arrow(1, '›', 'Next week') : ''}
+        <div style="display:flex;align-items:center;">
+          ${arrow(-1, '‹', 'Previous week')}${dateControl}${arrow(1, '›', 'Next week')}
         </div>
+        ${inPlan || weekWorkouts.length ? `<span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>` : ''}
       </div>
       ${allActivityLine(weekWorkouts, strength.filter(s => s.week === selectedWeek), activities.filter(a => a.week === selectedWeek), races.filter(r => r.week === selectedWeek))}
       </div>
@@ -416,6 +425,11 @@ const ViewsWeek = (() => {
       });
     });
 
+    document.querySelector('.week-home')?.addEventListener('click', () => {
+      MoveState.getState().selectedWeek = null;
+      MoveState.saveCache();
+      window.MoveApp?.renderCurrentTab();
+    });
   }
 
   function bindWorkoutEvents() {

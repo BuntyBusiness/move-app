@@ -81,14 +81,14 @@ const ViewsCalendar = (() => {
     const all = items();
     const planDates = MoveState.getPlanWorkouts().map(w => w.date).filter(Boolean).sort();
     const start = plan.startDate || planDates[0];
-    // Today's week is always there, even before the plan starts
-    const first = mondayOf([start, MoveState.getTodayStr()].sort()[0]);
+    // Goes back to the earliest session; today's week is always there
+    const first = mondayOf([start, MoveState.getTodayStr(), ...all.map(item => item.date)].filter(Boolean).sort()[0]);
     const last = mondayOf([plan.raceDate, ...planDates, ...(MoveState.getState().strength?.sessions || []).map(s => s.date)]
       .filter(Boolean).sort().pop());
     const thisWeek = mondayOf(MoveState.getTodayStr());
 
     const rows = [];
-    for (let monday = first; monday <= last && rows.length < 60; monday = addDays(monday, 7)) {
+    for (let monday = first; monday <= last && rows.length < 520; monday = addDays(monday, 7)) {
       rows.push(`<div class="week-grid calendar-row${monday === thisWeek ? ' is-this-week' : ''}">${weekCells(monday, all)}</div>`);
     }
     return `<h1 style="margin:0;">${esc(plan.name)}</h1>
@@ -96,9 +96,14 @@ const ViewsCalendar = (() => {
       ${dayNames()}${rows.join('')}`;
   }
 
-  // The plan a new run on this date would join; none on a race day or after the last race
+  // The plan a new run on this date would join; none up to the last race already run,
+  // on a race day, or after the last race
   function planFor(date) {
     const st = MoveState.getState();
+    const raced = Object.entries(st.pastPlans)
+      .filter(([path]) => path !== st.planPath)
+      .map(([, plan]) => plan.raceDate);
+    if (raced.some(raceDate => date <= raceDate)) return null;
     const plans = [{ path: null, plan: st.plan }, ...Object.entries(st.laterPlans).map(([path, plan]) => ({ path, plan }))]
       .filter(p => p.plan?.raceDate)
       .sort((a, b) => a.plan.raceDate.localeCompare(b.plan.raceDate));
@@ -141,7 +146,7 @@ const ViewsCalendar = (() => {
       const time = value('new-time');
       const km = value('new-km') ? Number(value('new-km').replace(',', '.')) : null;
       const timeOk = !time || /^(\d+|\d{1,2}:[0-5]\d:[0-5]\d)$/.test(time);
-      const error = !chosen ? 'Choose a date before the race, not race day itself.'
+      const error = !chosen ? 'Choose a date after your last race and before the next one, not race day itself.'
         : !timeOk ? 'Enter the time as h:mm:ss, for example 0:45:00, or minutes, for example 45.'
         : km !== null && !(km > 0) ? 'Distance must be a number, or left empty.'
         : !time && !km ? 'Enter a time or a distance.' : '';

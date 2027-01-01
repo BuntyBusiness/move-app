@@ -427,9 +427,11 @@ const MoveState = (() => {
     return Object.entries(state.laterPlans).filter(([path]) => path !== state.planPath);
   }
 
-  // Runs of the active plan and of every plan after it
+  // Runs of every plan: raced, active and still to come
   function getPlanWorkouts() {
-    return [state.plan, ...getLaterPlanEntries().map(([, plan]) => plan)]
+    const past = Object.entries(state.pastPlans)
+      .filter(([path]) => path !== state.planPath && !state.laterPlans[path]);
+    return [state.plan, ...[...past, ...getLaterPlanEntries()].map(([, plan]) => plan)]
       .flatMap(plan => plan?.workouts || []);
   }
 
