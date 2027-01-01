@@ -358,7 +358,7 @@ const ViewsToday = (() => {
   }
 
   // The same four buttons on every run card
-  function actionButtons(prefix, idAttr, status) {
+  function actionButtons(prefix, idAttr, status, noMove) {
     const button = (action, icon, label, extra) =>
       '<button type="button" class="icon-action-btn ' + (extra || '') + prefix + '-' + action + '-btn" ' + idAttr + '>' +
       icon + '<span>' + label + '</span></button>';
@@ -366,7 +366,7 @@ const ViewsToday = (() => {
     return '<div class="icon-action-row">' +
       button('log', ICONS.log, 'Log', status === 'done' ? 'is-done ' : '') +
       button('edit', ICONS.edit, 'Edit') +
-      button('move', ICONS.move, 'Move') +
+      (noMove ? '' : button('move', ICONS.move, 'Move')) +
       button('skip', skipped ? ICONS.undo : ICONS.skip, skipped ? 'Undo' : 'Skip', skipped ? 'is-skipped ' : '') +
       '</div>';
   }
@@ -439,7 +439,9 @@ const ViewsToday = (() => {
     const addedToday = MoveState.getActivities().filter(a => a.date === todayStr);
     const strengthToday = MoveState.getStrengthSessions().filter(s => s.effectiveDate === todayStr);
     const addedHtml = strengthToday.map(s => ViewsStrength.renderCard(s, 'Today · ' + todayStr)).join('') +
-      addedToday.map(a => renderAddedCard(a, 'Today · ' + a.date)).join('');
+      addedToday.map(a => renderAddedCard(a, 'Today · ' + a.date)).join('') +
+      ViewsPlan.addedRaces().filter(r => r.raceDate === todayStr)
+        .map(r => ViewsPlan.renderRaceCard(r, 'Today · ' + todayStr)).join('');
 
     if (!plan || !Array.isArray(plan.workouts)) {
       const setupCard = '<div class="card-ice" style="padding:14px;"><p class="eyebrow">Getting Started</p><h2 style="margin:0 0 6px;">Connect your data repo</h2>' +
@@ -465,6 +467,7 @@ const ViewsToday = (() => {
 
     document.getElementById('add-activity-btn')?.addEventListener('click', () => openActivitySheet());
     bindActivityEvents();
+    ViewsPlan.bindRaceEvents();
     ViewsStrength.bindEvents();
 
     const csvInput = document.getElementById('garmin-csv-input');
@@ -522,5 +525,5 @@ const ViewsToday = (() => {
     }));
   }
 
-  return { render, bindEvents, normalizeHms, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, openActivityLogSheet, renderAddedCard, bindActivityEvents, typeLabel, statusBadge };
+  return { render, bindEvents, normalizeHms, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, openActivityLogSheet, renderAddedCard, bindActivityEvents, parseDuration, typeLabel, statusBadge };
 })();

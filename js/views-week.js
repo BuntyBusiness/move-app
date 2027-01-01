@@ -217,6 +217,37 @@ const ViewsWeek = (() => {
     `;
   }
 
+  // "00:45:00" or "45:00" in seconds
+  const seconds = (duration) => String(duration || '').split(':').reduce((sum, part) => sum * 60 + (Number(part) || 0), 0);
+
+  // Everything marked done in the week: time, distance on foot and climb
+  function allActivityLine(workouts, sessions, activities, races) {
+    const done = [
+      ...workouts.filter(w => w.status === 'done')
+        .map(w => ({ secs: seconds(w.actualDuration), km: w.actualDistanceKm })),
+      // A time typed on the session beats its set minutes
+      ...sessions.filter(s => s.status === 'done')
+        .map(s => ({ secs: seconds(s.log?.duration) || (s.minutes || 0) * 60 })),
+      ...activities.filter(a => a.status === 'done').map(a => ({
+        secs: seconds(a.duration),
+        km: ['bike', 'swim', 'strength'].includes(a.type) ? 0 : a.distanceKm,
+        climb: a.climbM
+      })),
+      ...races.filter(r => ViewsPlan.raceStatus(r) === 'done')
+        .map(r => ({ secs: seconds(r.finishTime), km: ViewsPlan.doneKm(r) }))
+    ];
+    const total = (key) => done.reduce((sum, item) => sum + (Number(item[key]) || 0), 0);
+    const mins = Math.round(total('secs') / 60);
+    const km = total('km');
+    const climb = Math.round(total('climb'));
+    const parts = [
+      mins ? (mins >= 60 ? `${Math.floor(mins / 60)} h ` : '') + `${mins % 60} min` : '',
+      km ? `${km.toFixed(1)} km on foot` : '',
+      climb ? `${climb} m climb` : ''
+    ].filter(Boolean);
+    return parts.length ? `<p class="muted" style="margin:2px 0 0;">All activity: ${parts.join(' · ')}</p>` : '';
+  }
+
   function renderWorkoutRow(w) {
     const dayLabel = getDayNameMonToSun(w.effectiveDate, w.day);
 
@@ -286,7 +317,10 @@ const ViewsWeek = (() => {
       };
     });
 
-    const usedWeeks = [currentWeek, ...resolvedAll.map(w => w.week), ...activities.map(a => a.week), ...strength.map(s => s.week)];
+    const races = ViewsPlan.addedRaces()
+      .map(r => ({ ...r, week: getMondayWeekNumber(plan, { effectiveDate: r.raceDate }) }));
+
+    const usedWeeks = [currentWeek, ...resolvedAll.map(w => w.week), ...activities.map(a => a.week), ...strength.map(s => s.week), ...races.map(r => r.week)];
     const firstWeek = Math.min(1, ...usedWeeks);
     const lastWeek = Math.max(totalWeeks, ...usedWeeks);
     const inPlan = selectedWeek >= 1 && selectedWeek <= totalWeeks;
@@ -309,18 +343,25 @@ const ViewsWeek = (() => {
       ...activities.filter(a => a.week === selectedWeek).map(a => ({
         date: a.date,
         html: ViewsToday.renderAddedCard(a, `${getDayNameMonToSun(a.date)} · ${a.date}`)
+      })),
+      ...races.filter(r => r.week === selectedWeek).map(r => ({
+        date: r.raceDate,
+        html: ViewsPlan.renderRaceCard(r, `${getDayNameMonToSun(r.raceDate)} · ${r.raceDate}`)
       }))
     ].sort((a, b) => a.date.localeCompare(b.date));
 
     return `
       ${renderPlanProgressHero(plan, resolvedAll.filter(w => plan.workouts.some(p => p.id === w.id)), totalWeeks, currentWeek, selectedWeek)}
 
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 2px;">
+      <div style="padding:0 2px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <h2 style="margin:0;">${esc(getWeekRangeLabel(plan, selectedWeek))}</h2>
         <div style="display:flex;align-items:center;gap:8px;">
           ${inPlan || weekWorkouts.length ? `<span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>` : ''}
           ${showArrows ? arrow(-1, '‹', 'Previous week') + arrow(1, '›', 'Next week') : ''}
         </div>
+      </div>
+      ${allActivityLine(weekWorkouts, strength.filter(s => s.week === selectedWeek), activities.filter(a => a.week === selectedWeek), races.filter(r => r.week === selectedWeek))}
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;">
@@ -334,6 +375,7 @@ const ViewsWeek = (() => {
   function bindEvents() {
     ViewsToday.bindActivityEvents();
     ViewsStrength.bindEvents();
+    ViewsPlan.bindRaceEvents();
 
     document.querySelectorAll('.week-seg, .week-arrow').forEach(btn => {
       btn.addEventListener('click', () => {

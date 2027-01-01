@@ -83,6 +83,84 @@ const ViewsPlan = (() => {
     return workouts.find(w => w.type === 'RACE') || workouts.find(w => w.date === plan.raceDate) || null;
   };
 
+  // Races added by hand, with no training plan behind them
+  const addedRaces = () => getRaces().filter(r => r.raceDate && !hasTrainingPlan(r));
+
+  const raceId = (race) => String(race.id || race.name);
+
+  // A finish time typed before statuses existed also means done
+  const raceStatus = (race) => race.saved?.status || (race.finishTime ? 'done' : 'planned');
+
+  // "21.1 km" as a number; null if there is none
+  const raceKm = (race) => parseFloat(String(race.distance || '').replace(',', '.')) || null;
+
+  // What was run: the logged distance, otherwise the race distance
+  const doneKm = (race) => race.saved?.distanceKm ?? raceKm(race);
+
+  function renderRaceCard(race, label) {
+    const status = raceStatus(race);
+    const km = status === 'done' ? doneKm(race) : raceKm(race);
+    const summary = [km ? `${km} km` : race.distance, status === 'done' ? race.finishTime : ''].filter(Boolean).join(' · ');
+    const details = [race.location, race.goalTime ? `Goal ${race.goalTime}` : ''].filter(Boolean).join(' · ');
+    return `
+      <div class="card" style="padding:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+          <span class="eyebrow" style="margin:0;">${esc(label)}</span>
+          ${ViewsToday.statusBadge(status)}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
+          ${ViewsToday.typeLabel(race.name, 'run')}
+          <span class="eyebrow" style="margin:0;white-space:nowrap;">${esc(summary)}</span>
+        </div>
+        ${details ? `<p class="muted" style="margin:4px 0 0;">${esc(details)}</p>` : ''}
+        ${ViewsToday.actionButtons('race', `data-rid="${esc(raceId(race))}"`, status, true)}
+      </div>
+    `;
+  }
+
+  function openRaceLog(race) {
+    ViewsToday.openSheet(`
+      <p class="eyebrow">Manual Check-In</p>
+      <h2>Log ${esc(race.name)}</h2>
+      <div class="field-group"><label class="field-label" for="race-dist">Distance (km)</label>
+        <input id="race-dist" class="field-input" type="text" inputmode="decimal" value="${esc(doneKm(race) ?? '')}" /></div>
+      <div class="field-group"><label class="field-label" for="race-time">Time (h:mm:ss)</label>
+        <input id="race-time" class="field-input" type="text" value="${esc(race.finishTime || '')}" /></div>
+      <div class="field-group"><label class="field-label" for="race-pace">Avg Pace (optional)</label>
+        <input id="race-pace" class="field-input" type="text" value="${esc(race.saved?.pace || '')}" /></div>
+      <p id="race-error" class="muted hidden" role="alert"></p>
+      <div class="btn-stack">
+        <button id="save-race-log-btn" class="btn btn-sage" type="button">Save Race as Done</button>
+        <button id="cancel-race-log-btn" class="btn btn-ghost" type="button">Cancel</button>
+      </div>
+    `);
+    document.getElementById('cancel-race-log-btn').addEventListener('click', ViewsToday.closeSheet);
+    document.getElementById('save-race-log-btn').addEventListener('click', () => {
+      const value = (id) => document.getElementById(id).value.trim();
+      const time = parseFinishTime(value('race-time'));
+      const distanceKm = value('race-dist') ? Number(value('race-dist').replace(',', '.')) : null;
+      const error = value('race-time') && !time ? 'Enter the time as h:mm:ss, for example 2:04:30.'
+        : distanceKm !== null && !(distanceKm > 0) ? 'Distance must be a number, or left empty.' : '';
+      if (error) {
+        const el = document.getElementById('race-error');
+        el.textContent = error;
+        el.classList.remove('hidden');
+        return;
+      }
+      refreshAfter(saveEvent(race, { status: 'done', finishTime: time || '', distanceKm, pace: value('race-pace') || null }));
+    });
+  }
+
+  function bindRaceEvents() {
+    const on = (action, handler) => document.querySelectorAll(`.race-${action}-btn`).forEach(btn => btn.addEventListener('click', () => {
+      const race = addedRaces().find(r => raceId(r) === btn.dataset.rid);
+      if (race) handler(race);
+    }));
+    on('log', openRaceLog);
+    on('edit', openEditor);
+    on('skip', race => refreshAfter(saveEvent(race, { status: raceStatus(race) === 'skipped' ? 'planned' : 'skipped' })));
+  }
+
   // The time logged for the race run, otherwise one typed on the race itself
   function finishTime(race) {
     const run = raceRun(race.plan);
@@ -91,7 +169,7 @@ const ViewsPlan = (() => {
       if (done.status !== 'done') return '';
       return (done.garmin ? done.garmin.duration : done.log?.duration) || '';
     }
-    return race.finishTime || '';
+    return race.saved?.status === 'skipped' ? '' : race.finishTime || '';
   }
 
   // h:mm:ss, or mm:ss from 10 minutes up (so "2:05" is not read as two minutes)
@@ -189,6 +267,8 @@ const ViewsPlan = (() => {
 
   function openDetails(race) {
     const past = isPast(race);
+    // A race logged on the day can have its time changed here too
+    const showFinish = past || Boolean(finishTime(race));
     const facts = [
       ['Location', race.location],
       ['Distance', race.distance],
@@ -200,7 +280,7 @@ const ViewsPlan = (() => {
       <p class="eyebrow">${esc(race.raceDate || 'Date to be decided')}</p>
       <h2>${esc(race.name)}</h2>
       ${facts.map(([label, v]) => `<p class="eyebrow" style="margin:10px 0 2px;">${label}</p><p class="muted" style="margin:0;">${esc(v)}</p>`).join('')}
-      ${past ? `
+      ${showFinish ? `
         <div class="field-group" style="margin-top:14px;">
           <label class="field-label" for="ev-finish">Finish time (h:mm:ss)</label>
           <input id="ev-finish" class="field-input" type="text" value="${esc(finishTime(race))}" placeholder="2:04:30" />
@@ -208,7 +288,7 @@ const ViewsPlan = (() => {
         <p id="ev-finish-error" class="muted hidden" role="alert">Enter the time as h:mm:ss, for example 2:04:30.</p>
       ` : ''}
       <div class="btn-stack">
-        ${past ? '<button id="save-finish-btn" class="btn btn-sage" type="button">Save Finish Time</button>' : ''}
+        ${showFinish ? '<button id="save-finish-btn" class="btn btn-sage" type="button">Save Finish Time</button>' : ''}
         <button id="edit-ev-btn" class="btn btn-secondary" type="button">Edit</button>
         <button id="close-ev-btn" class="btn btn-ghost" type="button">Close</button>
       </div>
@@ -236,7 +316,10 @@ const ViewsPlan = (() => {
         if (time !== current.log?.duration) patch.pace = null;
         saving = MoveState.saveWorkoutLog(run, patch);
       } else {
-        saving = saveEvent(race, { finishTime: time || '' });
+        const patch = { finishTime: time || '' };
+        if (time) patch.status = 'done';
+        if ((time || '') !== (race.finishTime || '')) patch.pace = null;
+        saving = saveEvent(race, patch);
       }
       refreshAfter(saving);
     });
@@ -245,7 +328,7 @@ const ViewsPlan = (() => {
   function renderCard(race) {
     const past = isPast(race);
     const days = daysUntil(race.raceDate);
-    const side = past
+    const side = past || finishTime(race)
       ? finishTime(race)
       : days === null ? '' : days === 0 ? 'Race day' : days === 1 ? '1 day to go' : `${days} days to go`;
     return `
@@ -288,6 +371,11 @@ const ViewsPlan = (() => {
   return {
     render,
     bindEvents,
-    raceGoal
+    raceGoal,
+    addedRaces,
+    raceStatus,
+    doneKm,
+    renderRaceCard,
+    bindRaceEvents
   };
 })();
