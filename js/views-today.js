@@ -57,11 +57,16 @@ const ViewsToday = (() => {
     document.getElementById('sheet-content').innerHTML = html;
     document.getElementById('sheet-backdrop').classList.remove('hidden');
     document.getElementById('bottom-sheet').classList.remove('hidden');
+    document.body.classList.add('sheet-open');
+    document.body.classList.remove('sheet-detail');
+    if (typeof ViewsCalendar !== 'undefined') ViewsCalendar.closeDetail();
   }
 
   function closeSheet() {
     document.getElementById('sheet-backdrop').classList.add('hidden');
     document.getElementById('bottom-sheet').classList.add('hidden');
+    document.body.classList.remove('sheet-open', 'sheet-detail');
+    if (typeof ViewsCalendar !== 'undefined') ViewsCalendar.closeDetail();
   }
 
   function openTokenSheet() {
@@ -525,5 +530,5 @@ const ViewsToday = (() => {
     }));
   }
 
-  return { render, bindEvents, normalizeHms, openSheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, openActivityLogSheet, renderAddedCard, bindActivityEvents, parseDuration, typeLabel, statusBadge };
+  return { render, bindEvents, normalizeHms, openSheet, openActivitySheet, openTokenSheet, openLogSheet, openMoveSheet, closeSheet, actionButtons, openActivityLogSheet, renderAddedCard, bindActivityEvents, parseDuration, typeLabel, statusBadge };
 })();

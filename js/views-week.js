@@ -39,6 +39,13 @@ const ViewsWeek = (() => {
     return workout.week || 1;
   }
 
+  // Monday of a plan week, as YYYY-MM-DD
+  function getWeekStart(plan, weekNo) {
+    const d = getMondayOfWeek(parseIsoDateLocal(plan.startDate || plan.workouts[0].date));
+    d.setDate(d.getDate() + (weekNo - 1) * 7);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   // "4–10 Jan", or "28 Dec – 3 Jan" across two months
   function getWeekRangeLabel(plan, weekNo) {
     const start = getMondayOfWeek(parseIsoDateLocal(plan.startDate || plan.workouts[0].date));
@@ -99,9 +106,21 @@ const ViewsWeek = (() => {
       <p id="edit-w-error" class="muted hidden" role="alert">Enter the time as h:mm:ss, for example 0:45:00, or minutes, for example 45.</p>
       <div class="btn-stack">
         <button id="save-edit-w-btn" class="btn btn-primary" type="button">Save Changes</button>
+        ${workout.addedByHand && ViewsCalendar.isWide() ? '<button id="delete-w-btn" class="btn btn-secondary" type="button">Delete Run</button>' : ''}
         <button id="cancel-edit-w-btn" class="btn btn-ghost" type="button">Cancel</button>
       </div>
     `);
+
+    document.getElementById('delete-w-btn')?.addEventListener('click', async () => {
+      if (!window.confirm('Delete this run?')) return;
+      const source = MoveState.findPlanOf(workout.id);
+      if (!source) return;
+      const saving = MoveState.deleteWorkout(source.path, workout.id);
+      ViewsToday.closeSheet();
+      window.MoveApp?.renderCurrentTab();
+      await saving;
+      window.MoveApp?.renderCurrentTab();
+    });
 
     document.getElementById('cancel-edit-w-btn').addEventListener('click', ViewsToday.closeSheet);
     document.getElementById('save-edit-w-btn').addEventListener('click', async () => {
@@ -364,18 +383,24 @@ const ViewsWeek = (() => {
       ${allActivityLine(weekWorkouts, strength.filter(s => s.week === selectedWeek), activities.filter(a => a.week === selectedWeek), races.filter(r => r.week === selectedWeek))}
       </div>
 
+      ${ViewsCalendar.isWide() ? ViewsCalendar.weekColumns(getWeekStart(plan, selectedWeek)) : `
       <div style="display:flex;flex-direction:column;gap:10px;">
         ${rows.length
           ? rows.map(r => r.html).join('')
           : '<div class="card"><p class="muted" style="margin:0;">No sessions scheduled for this week.</p></div>'}
-      </div>
+      </div>`}
     `;
   }
 
   function bindEvents() {
-    ViewsToday.bindActivityEvents();
-    ViewsStrength.bindEvents();
-    ViewsPlan.bindRaceEvents();
+    // On a wide window the buttons live in the side panel, which binds its own
+    if (ViewsCalendar.isWide()) ViewsCalendar.bindGrid();
+    else {
+      ViewsToday.bindActivityEvents();
+      ViewsStrength.bindEvents();
+      ViewsPlan.bindRaceEvents();
+      bindWorkoutEvents();
+    }
 
     document.querySelectorAll('.week-seg, .week-arrow').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -388,6 +413,9 @@ const ViewsWeek = (() => {
       });
     });
 
+  }
+
+  function bindWorkoutEvents() {
     const st = MoveState.getState();
     const resolvedAll = MoveState.getPlanWorkouts().map(raw => {
       const resolved = MoveState.resolveWorkout(raw);
@@ -434,6 +462,8 @@ const ViewsWeek = (() => {
     render,
     bindEvents,
     openEditPlanWorkoutSheet,
+    renderWorkoutRow,
+    bindWorkoutEvents,
     getMondayWeekNumber
   };
 })();

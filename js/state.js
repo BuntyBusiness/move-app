@@ -229,7 +229,9 @@ const MoveState = (() => {
   // A plan change: { fields: {...}, workouts: { id: {changed details} } }; null removes a detail
   function mergePlanChange(a, b) {
     const workouts = { ...a?.workouts };
-    Object.entries(b.workouts || {}).forEach(([id, w]) => { workouts[id] = { ...workouts[id], ...w }; });
+    Object.entries(b.workouts || {}).forEach(([id, w]) => {
+      workouts[id] = w._delete ? w : { ...workouts[id], ...w };
+    });
     return { fields: { ...a?.fields, ...b.fields }, workouts };
   }
 
@@ -237,12 +239,19 @@ const MoveState = (() => {
     if (!change) return plan;
     const next = { ...plan, ...change.fields };
     if (Array.isArray(plan?.workouts)) {
-      next.workouts = plan.workouts.map(w => {
-        if (!change.workouts[w.id]) return w;
-        const merged = { ...w, ...change.workouts[w.id] };
-        Object.keys(merged).forEach(k => { if (merged[k] === null) delete merged[k]; });
-        return merged;
-      });
+      // Runs added by hand join the list; deleted ones leave it
+      const present = new Set(plan.workouts.map(w => w.id));
+      const added = Object.values(change.workouts).filter(w => w._add && !present.has(w.id));
+      next.workouts = [...plan.workouts, ...added]
+        .filter(w => !change.workouts[w.id]?._delete)
+        .map(w => {
+          if (!change.workouts[w.id]) return w;
+          const merged = { ...w, ...change.workouts[w.id] };
+          delete merged._add;
+          Object.keys(merged).forEach(k => { if (merged[k] === null) delete merged[k]; });
+          return merged;
+        });
+      if (added.length) next.workouts.sort((a, b) => a.date.localeCompare(b.date));
     }
     return next;
   }
@@ -280,6 +289,9 @@ const MoveState = (() => {
 
   const savePlanFields = (path, fields) => savePlanChange(path, { fields, workouts: {} });
   const saveWorkout = (path, id, changes) => savePlanChange(path, { fields: {}, workouts: { [id]: changes } });
+
+  const addWorkout = (path, workout) => saveWorkout(path, workout.id, { ...workout, _add: true });
+  const deleteWorkout = (path, id) => saveWorkout(path, id, { _delete: true });
 
   async function importGarminActivities(activities) {
     const incoming = Array.isArray(activities) ? activities : [];
@@ -817,6 +829,8 @@ const MoveState = (() => {
     PLAN_SCHEDULE,
     savePlanFields,
     saveWorkout,
+    addWorkout,
+    deleteWorkout,
     getPlanWorkouts,
     findPlanOf,
     getState,
