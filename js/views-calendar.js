@@ -17,7 +17,7 @@ const ViewsCalendar = (() => {
 
   const resolvedRuns = () => MoveState.getPlanWorkouts().map(MoveState.resolveWorkout);
 
-  // Everything that has a day: plan runs, strength, added activities and added races
+  // Everything that has a day: plan runs, strength, added activities, added races and hike days
   function items() {
     const runs = resolvedRuns().map(w => {
       const done = w.status === 'done';
@@ -45,14 +45,19 @@ const ViewsCalendar = (() => {
       summary: r.finishTime || r.distance || '',
       card: () => ViewsPlan.renderRaceCard(r, dayLabel(r.raceDate))
     }));
-    return [...runs, ...strength, ...added, ...races];
+    const hikes = ViewsHikes.allDays().map(d => ({
+      key: 'hike:' + d.id, date: d.date, title: d.title, icon: 'hike', status: d.status, noBadge: d.kind !== 'hike',
+      summary: d.kind !== 'hike' ? d.route || '' : [d.km ? d.km + ' km' : '', d.up ? '↑' + d.up : '', d.down ? '↓' + d.down : ''].filter(Boolean).join(' · '),
+      card: () => ViewsHikes.renderDayCard(d, dayLabel(d.date))
+    }));
+    return [...runs, ...strength, ...added, ...races, ...hikes];
   }
 
   const tile = (item) =>
     `<button type="button" class="day-tile is-${esc(item.status)}${item.key === selected ? ' is-selected' : ''}" data-key="${esc(item.key)}">
       ${ViewsToday.typeLabel(item.title, item.icon)}
       ${item.summary ? `<span class="tile-summary">${esc(item.summary)}</span>` : ''}
-      ${ViewsToday.statusBadge(item.status)}
+      ${item.noBadge ? '' : ViewsToday.statusBadge(item.status)}
     </button>`;
 
   // Seven day boxes starting at the given Monday
@@ -83,7 +88,8 @@ const ViewsCalendar = (() => {
     const start = plan.startDate || planDates[0];
     // Goes back to the earliest session; today's week is always there
     const first = mondayOf([start, MoveState.getTodayStr(), ...all.map(item => item.date)].filter(Boolean).sort()[0]);
-    const last = mondayOf([plan.raceDate, ...planDates, ...(MoveState.getState().strength?.sessions || []).map(s => s.date)]
+    const last = mondayOf([plan.raceDate, ...planDates, ...(MoveState.getState().strength?.sessions || []).map(s => s.date),
+      ...ViewsHikes.allDays().map(d => d.date)]
       .filter(Boolean).sort().pop());
     const thisWeek = mondayOf(MoveState.getTodayStr());
 
@@ -199,6 +205,7 @@ const ViewsCalendar = (() => {
     ViewsToday.bindActivityEvents();
     ViewsStrength.bindEvents();
     ViewsPlan.bindRaceEvents();
+    ViewsHikes.bindDayEvents();
   }
 
   // After the screen is redrawn, show the open session's new state

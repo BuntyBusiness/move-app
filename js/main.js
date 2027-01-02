@@ -25,6 +25,11 @@ window.MoveApp = (() => {
 
     // The Calendar exists on wide windows only; a narrow one shows Week instead
     const tab = st.activeTab === 'calendar' && !ViewsCalendar.isWide() ? 'week' : st.activeTab;
+    // A box being typed in on the hike table is not redrawn under the cursor
+    if (tab === 'plan' && document.activeElement?.closest('.hike-wide input, .hike-wide select')) {
+      updateSyncBadge();
+      return;
+    }
     document.body.dataset.tab = tab;
     document.querySelectorAll('.nav-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tab === tab);
@@ -109,6 +114,7 @@ window.MoveApp = (() => {
         ViewsToday.closeSheet();
         ViewsCalendar.scrollToToday();
         MoveState.getState().activeTab = btn.dataset.tab;
+        MoveState.getState().openHike = null;
         MoveState.saveCache();
         renderCurrentTab();
       });

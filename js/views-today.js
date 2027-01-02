@@ -456,7 +456,9 @@ const ViewsToday = (() => {
     const addedHtml = strengthToday.map(s => ViewsStrength.renderCard(s, 'Today · ' + todayStr)).join('') +
       addedToday.map(a => renderAddedCard(a, 'Today · ' + a.date)).join('') +
       ViewsPlan.addedRaces().filter(r => r.raceDate === todayStr)
-        .map(r => ViewsPlan.renderRaceCard(r, 'Today · ' + todayStr)).join('');
+        .map(r => ViewsPlan.renderRaceCard(r, 'Today · ' + todayStr)).join('') +
+      ViewsHikes.allDays().filter(d => d.date === todayStr)
+        .map(d => ViewsHikes.renderDayCard(d, 'Today · ' + todayStr)).join('');
 
     if (!plan || !Array.isArray(plan.workouts)) {
       const setupCard = '<div class="card-ice" style="padding:14px;"><p class="eyebrow">Getting Started</p><h2 style="margin:0 0 6px;">Connect your data repo</h2>' +
@@ -485,6 +487,7 @@ const ViewsToday = (() => {
     bindActivityEvents();
     ViewsPlan.bindRaceEvents();
     ViewsStrength.bindEvents();
+    ViewsHikes.bindDayEvents();
 
     const st = MoveState.getState();
     const todayStr = MoveState.getTodayStr();

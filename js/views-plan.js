@@ -353,11 +353,24 @@ const ViewsPlan = (() => {
     `;
   }
 
+  // The hike being looked at, if any
+  const openHike = () => ViewsHikes.findHike(MoveState.getState().openHike);
+
   function render() {
+    const hike = openHike();
+    if (hike) return ViewsHikes.renderHike(hike);
+    const today = MoveState.getTodayStr();
+    const hikes = ViewsHikes.getHikes();
+    const comingHikes = hikes.filter(h => ViewsHikes.lastDate(h) >= today)
+      .sort((a, b) => ViewsHikes.firstDate(a).localeCompare(ViewsHikes.firstDate(b)));
     const races = getRaces();
     const date = (r) => r.raceDate || '9999-12-31';
     const upcoming = races.filter(r => !isPast(r)).sort((a, b) => date(a).localeCompare(date(b)));
-    const past = races.filter(isPast).sort((a, b) => date(b).localeCompare(date(a)));
+    // Raced races and finished hikes together, newest first
+    const past = [
+      ...races.filter(isPast).map(r => ({ date: date(r), html: renderCard(r) })),
+      ...hikes.filter(h => ViewsHikes.lastDate(h) < today).map(h => ({ date: ViewsHikes.lastDate(h), html: ViewsHikes.renderListCard(h) }))
+    ].sort((a, b) => b.date.localeCompare(a.date));
 
     return `
       <div class="plan-header-row">
@@ -370,15 +383,28 @@ const ViewsPlan = (() => {
         </div>
       </div>
       <div class="race-list">${upcoming.map(renderCard).join('')}</div>
-      ${past.length ? `<p class="eyebrow" style="margin:8px 0 0;">Past</p><div class="race-list">${past.map(renderCard).join('')}</div>` : ''}
+      ${ViewsCalendar.isWide() || comingHikes.length ? `
+        <div class="plan-header-row" style="margin-top:8px;flex-wrap:wrap;">
+          <h2 style="margin:0;">Hikes</h2>
+          ${ViewsCalendar.isWide() ? `<div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;">
+            <button id="hike-template-btn" type="button" class="btn btn-secondary btn-compact-add">Download template</button>
+            <button id="upload-hike-btn" type="button" class="btn btn-secondary btn-compact-add">Upload hike</button>
+            <button id="add-hike-btn" type="button" class="btn btn-primary btn-compact-add">+ Add</button>
+          </div>` : ''}
+        </div>
+        <div class="race-list">${comingHikes.map(ViewsHikes.renderListCard).join('')}</div>` : ''}
+      ${past.length ? `<p class="eyebrow" style="margin-top:8px;margin-bottom:0;">Past</p><div class="race-list">${past.map(p => p.html).join('')}</div>` : ''}
     `;
   }
 
   function bindEvents() {
+    const hike = openHike();
+    if (hike) return ViewsHikes.bindHikeEvents(hike);
+    ViewsHikes.bindListEvents();
     document.getElementById('template-btn')?.addEventListener('click', ViewsUpload.downloadTemplate);
     document.getElementById('upload-plan-btn')?.addEventListener('click', ViewsUpload.chooseFile);
     document.getElementById('add-plan-event-btn')?.addEventListener('click', () => openEditor(null));
-    document.querySelectorAll('.race-card').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.race-card[data-eid]').forEach(btn => btn.addEventListener('click', () => {
       const race = getRaces().find(r => String(r.id || r.name) === btn.dataset.eid);
       if (race) openDetails(race);
     }));

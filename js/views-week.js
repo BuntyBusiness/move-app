@@ -244,7 +244,7 @@ const ViewsWeek = (() => {
   const seconds = (duration) => String(duration || '').split(':').reduce((sum, part) => sum * 60 + (Number(part) || 0), 0);
 
   // Everything marked done in the week: time, distance on foot and climb
-  function allActivityLine(workouts, sessions, activities, races) {
+  function allActivityLine(workouts, sessions, activities, races, hikeDays) {
     const done = [
       ...workouts.filter(w => w.status === 'done')
         .map(w => ({ secs: seconds(w.actualDuration), km: w.actualDistanceKm, climb: w.garmin?.ascentM })),
@@ -257,16 +257,21 @@ const ViewsWeek = (() => {
         climb: a.climbM
       })),
       ...races.filter(r => ViewsPlan.raceStatus(r) === 'done')
-        .map(r => ({ secs: seconds(r.finishTime), km: ViewsPlan.doneKm(r), climb: r.garmin?.ascentM }))
+        .map(r => ({ secs: seconds(r.finishTime), km: ViewsPlan.doneKm(r), climb: r.garmin?.ascentM })),
+      // Your own time, otherwise the planned moving time
+      ...hikeDays.filter(d => d.kind === 'hike' && d.status === 'done')
+        .map(d => ({ secs: (d.actual || d.moving || 0) * 60, km: d.km, climb: d.up, drop: d.down }))
     ];
     const total = (key) => done.reduce((sum, item) => sum + (Number(item[key]) || 0), 0);
     const mins = Math.round(total('secs') / 60);
     const km = total('km');
     const climb = Math.round(total('climb'));
+    const drop = Math.round(total('drop'));
     const parts = [
       mins ? (mins >= 60 ? `${Math.floor(mins / 60)} h ` : '') + `${mins % 60} min` : '',
       km ? `${km.toFixed(1)} km on foot` : '',
-      climb ? `${climb} m climb` : ''
+      climb ? `${climb} m ascent` : '',
+      drop ? `${drop} m descent` : ''
     ].filter(Boolean);
     // Always there, so the header does not shift from week to week
     return `<p class="muted" style="margin:0;padding-left:8px;">All activity: ${parts.join(' · ') || '–'}</p>`;
@@ -345,7 +350,10 @@ const ViewsWeek = (() => {
     const races = ViewsPlan.addedRaces()
       .map(r => ({ ...r, week: getMondayWeekNumber(plan, { effectiveDate: r.raceDate }) }));
 
-    const usedWeeks = [currentWeek, ...resolvedAll.map(w => w.week), ...activities.map(a => a.week), ...strength.map(s => s.week), ...races.map(r => r.week)];
+    const hikeDays = ViewsHikes.allDays()
+      .map(d => ({ ...d, week: getMondayWeekNumber(plan, { effectiveDate: d.date }) }));
+
+    const usedWeeks = [currentWeek, ...hikeDays.map(d => d.week), ...resolvedAll.map(w => w.week), ...activities.map(a => a.week), ...strength.map(s => s.week), ...races.map(r => r.week)];
     const firstWeek = Math.min(1, ...usedWeeks);
     const lastWeek = Math.max(totalWeeks, ...usedWeeks);
     const inPlan = selectedWeek >= 1 && selectedWeek <= totalWeeks;
@@ -379,6 +387,10 @@ const ViewsWeek = (() => {
       ...races.filter(r => r.week === selectedWeek).map(r => ({
         date: r.raceDate,
         html: ViewsPlan.renderRaceCard(r, `${getDayNameMonToSun(r.raceDate)} · ${r.raceDate}`)
+      })),
+      ...hikeDays.filter(d => d.week === selectedWeek).map(d => ({
+        date: d.date,
+        html: ViewsHikes.renderDayCard(d, ViewsHikes.dayLabel(d.date))
       }))
     ].sort((a, b) => a.date.localeCompare(b.date));
 
@@ -392,7 +404,7 @@ const ViewsWeek = (() => {
         </div>
         ${inPlan || weekWorkouts.length ? `<span class="muted">${weekDoneKm.toFixed(1)} / ${weekEstKm.toFixed(1)} km</span>` : ''}
       </div>
-      ${allActivityLine(weekWorkouts, strength.filter(s => s.week === selectedWeek), activities.filter(a => a.week === selectedWeek), races.filter(r => r.week === selectedWeek))}
+      ${allActivityLine(weekWorkouts, strength.filter(s => s.week === selectedWeek), activities.filter(a => a.week === selectedWeek), races.filter(r => r.week === selectedWeek), hikeDays.filter(d => d.week === selectedWeek))}
       </div>
 
       ${ViewsCalendar.isWide() ? ViewsCalendar.weekColumns(getWeekStart(plan, selectedWeek)) : `
@@ -411,6 +423,7 @@ const ViewsWeek = (() => {
       ViewsToday.bindActivityEvents();
       ViewsStrength.bindEvents();
       ViewsPlan.bindRaceEvents();
+      ViewsHikes.bindDayEvents();
       bindWorkoutEvents();
     }
 

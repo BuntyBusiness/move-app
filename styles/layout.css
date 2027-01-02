@@ -747,6 +747,38 @@ textarea.field-input { resize: vertical; font-family: inherit; }
 .race-card .eyebrow { display: block; margin: 0 0 2px; }
 .race-name { display: block; font-size: 16px; font-weight: 700; }
 
+/* Hikes */
+.hike-route { margin: 6px 0 0; font-size: 16px; font-weight: 700; }
+.climb { margin-top: 6px; }
+.climb-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
+.climb-row > span:first-child { width: 56px; }
+.climb-track { flex: 1; height: 6px; border-radius: var(--radius-pill); background: var(--color-terracotta-soft); overflow: hidden; }
+.climb-fill { display: block; height: 100%; background: var(--color-sage); border-radius: var(--radius-pill); }
+.climb-row:last-child .climb-fill { background: #9FD0DF; }
+.climb-value { min-width: 52px; text-align: right; white-space: nowrap; }
+.hike-link { display: flex; align-items: center; min-height: 40px; color: var(--color-terracotta); font-weight: 600; }
+.hike-card .muted { display: block; }
+
+.hike-wide { display: flex; flex-direction: column; gap: var(--space-sm); min-width: 0; }
+.hike-wide > .plan-text-action { align-self: flex-start; }
+.hike-head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--space-md); }
+.hike-head .field-group { margin: 0; }
+.hike-head .btn { margin-left: auto; }
+.hike-table-box { padding: var(--space-sm); overflow-x: auto; }
+.hike-table { border-collapse: collapse; width: 100%; }
+.hike-table th { padding: 4px 3px; text-align: left; font-size: 11px; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
+.hike-table td { padding: 4px 3px; border-top: 1px solid var(--border-light); vertical-align: middle; white-space: nowrap; }
+.hike-input { min-height: 32px; padding: 4px 6px; border: 1px solid var(--border-light); border-radius: 8px; background: var(--color-white); color: var(--text-primary); font: inherit; font-size: 13px; }
+.hike-input.is-num { width: 50px; }
+.hike-input.is-time { width: 82px; }
+.hike-input.is-link { width: 90px; }
+.hike-input.is-wide { width: 100%; min-width: 110px; }
+.hike-input.is-bad { border-color: var(--color-terracotta); background: var(--color-terracotta-soft); }
+.hike-input:disabled { opacity: 0.4; }
+.hike-finish { font-weight: 600; }
+.hike-row-btn { width: 28px; height: 32px; padding: 0; border: 0; background: none; color: var(--color-terracotta); font-size: 18px; cursor: pointer; }
+.hike-row-btn:disabled { opacity: 0.25; cursor: default; }
+
 /* ---- Wide window (Mac) ---- */
 .wide-only { display: none; }
 
@@ -773,6 +805,8 @@ textarea.field-input { resize: vertical; font-family: inherit; }
   /* Today and Races keep a phone-like column, centred */
   body[data-tab="today"] .screen-container > *,
   body[data-tab="plan"] .screen-container > * { width: 100%; max-width: 560px; margin-left: auto; margin-right: auto; }
+  body[data-tab="plan"] .screen-container > .hike-wide { max-width: none; }
+  .screen-container { min-width: 0; }
 
   /* Pop-up forms become a panel on the right */
   .bottom-sheet {

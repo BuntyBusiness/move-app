@@ -11,6 +11,7 @@ const MoveState = (() => {
   const EXTRA_PLANS_PATH = 'plans/extra-plans.json';
   const STRENGTH_PATH = 'plans/strength.json';
   const GARMIN_PATH = 'garmin/activities.json';
+  const HIKES_PATH = 'plans/hikes.json';
   // Activities added by hand (not part of a training plan)
   const ACTIVITIES_PATH = 'activities/added.json';
 
@@ -47,8 +48,12 @@ const MoveState = (() => {
   // Training plans that start after the active one, keyed by file
   if (!state.laterPlans) state.laterPlans = {};
 
-  // The Week tab opens on the current week each time the app starts
+  if (!Array.isArray(state.hikes)) state.hikes = [];
+  if (!state.pending.hikes) state.pending.hikes = {};
+
+  // The Week tab opens on the current week each time the app starts, Plan on its list
   state.selectedWeek = null;
+  state.openHike = null;
 
   // Changes queued by the version before this one, which saved whole records
   function upgradePending() {
@@ -99,7 +104,7 @@ const MoveState = (() => {
 
   function hasPending() {
     const p = state.pending;
-    return [p.logs, p.activities, p.plans, p.races, p.garmin].some(queue => Object.keys(queue).length);
+    return [p.logs, p.activities, p.plans, p.races, p.garmin, p.hikes].some(queue => Object.keys(queue).length);
   }
 
   function getTodayStr() {
@@ -239,6 +244,78 @@ const MoveState = (() => {
   async function deleteRace(list, race) {
     const key = raceKey(race);
     await storeRace(applyRaceChange(list, key, { deleted: true }), key, { deleted: true });
+  }
+
+  // A hike change: { hike } for a new one, { deleted }, or { name, days: { id: {changed details} } }.
+  // A day of null is removed; _add marks a day that is new.
+  function applyHikeChange(list, id, change) {
+    const next = [...(list || [])];
+    const idx = next.findIndex(h => h.id === id);
+    if (change.deleted) return next.filter(h => h.id !== id);
+    if (change.hike) {
+      if (idx >= 0) next[idx] = change.hike;
+      else next.push(change.hike);
+      return next;
+    }
+    // Deleted on the other device: a late change does not bring it back
+    if (idx < 0) return next;
+    const patches = change.days || {};
+    const days = next[idx].days
+      .filter(d => patches[d.id] !== null)
+      .map(d => ({ ...d, ...patches[d.id] }));
+    Object.entries(patches).forEach(([dayId, d]) => {
+      if (d?._add && !days.some(x => x.id === dayId)) days.push({ ...d });
+    });
+    days.forEach(d => { delete d._add; });
+    days.sort((a, b) => a.date.localeCompare(b.date));
+    next[idx] = { ...next[idx], ...(change.name ? { name: change.name } : {}), days };
+    return next;
+  }
+
+  function mergeHikeChange(id, queued, change) {
+    if (!queued || queued.deleted || change.deleted || change.hike) return change;
+    // Not uploaded yet: the new hike simply takes the change in
+    if (queued.hike) return { hike: applyHikeChange([queued.hike], id, change)[0] };
+    const days = { ...queued.days };
+    Object.entries(change.days || {}).forEach(([dayId, d]) => {
+      days[dayId] = d === null ? null : { ...days[dayId], ...d };
+    });
+    return { name: change.name || queued.name, days };
+  }
+
+  const applyPendingHikes = (list) =>
+    Object.entries(state.pending.hikes).reduce((acc, [id, change]) => applyHikeChange(acc, id, change), list || []);
+
+  async function pushHike(id) {
+    const change = state.pending.hikes[id];
+    if (!change) return;
+    try {
+      const updated = await GitHubSync.patchWithRetry(
+        HIKES_PATH,
+        (fresh) => ({ ...(fresh || {}), hikes: applyHikeChange(fresh?.hikes, id, change) }),
+        change.deleted ? 'Delete hike' : 'Save hike'
+      );
+      if (state.pending.hikes[id] === change) delete state.pending.hikes[id];
+      state.hikes = applyPendingHikes(updated.hikes);
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Hike not synced:', err.message);
+    }
+    saveCache();
+  }
+
+  // Hike uploads take turns, as the Mac table can save several boxes in quick succession
+  let hikeUpload = Promise.resolve();
+
+  async function saveHike(id, change) {
+    saveCount++;
+    state.hikes = applyHikeChange(state.hikes, id, change);
+    const online = Boolean(GitHubSync.getCreds()?.token);
+    if (online) state.pending.hikes[id] = mergeHikeChange(id, state.pending.hikes[id], change);
+    saveCache();
+    if (!online) return;
+    hikeUpload = hikeUpload.then(() => pushHike(id));
+    await hikeUpload;
   }
 
   // A plan change: { fields: {...}, workouts: { id: {changed details} } }; null removes a detail
@@ -741,6 +818,9 @@ const MoveState = (() => {
 
   async function pushPending() {
     await pushGarmin();
+    for (const id of Object.keys(state.pending.hikes)) {
+      await pushHike(id);
+    }
     for (const id of Object.keys(state.pending.activities)) {
       await pushActivity(id);
     }
@@ -828,6 +908,13 @@ const MoveState = (() => {
       if (strengthRes.data?.sessions) state.strength = strengthRes.data;
     } catch {
       // Keep the cached strength plan if offline
+    }
+
+    try {
+      const hikeRes = await GitHubSync.readJson(HIKES_PATH);
+      if (Array.isArray(hikeRes.data?.hikes)) state.hikes = applyPendingHikes(hikeRes.data.hikes);
+    } catch {
+      // Keep cached hikes if offline
     }
 
     try {
@@ -952,6 +1039,7 @@ const MoveState = (() => {
     getCurrentWeekNumber,
     syncFromGitHub,
     saveWorkoutLog,
+    saveHike,
     getLog,
     getActivities,
     getStrengthSessions,

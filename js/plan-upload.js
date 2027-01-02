@@ -27,7 +27,7 @@ const ViewsUpload = (() => {
   // template left a ";" stuck to that label in Excel, which is stepped over.
   function parseCsv(text) {
     const clean = text.replace(/^\uFEFF/, '');
-    const sep = clean.match(/^"?Race name;?"?([;,\t])/im)?.[1] || ',';
+    const sep = clean.match(/^"?(?:Race|Hike) name;?"?([;,\t])/im)?.[1] || ',';
     const rows = [];
     let row = [];
     let cell = '';
@@ -358,5 +358,5 @@ const ViewsUpload = (() => {
     }
   }
 
-  return { chooseFile, downloadTemplate, canRemove, removePlan, parsePlan };
+  return { chooseFile, downloadTemplate, canRemove, removePlan, parsePlan, parseCsv, parseDate, decode, syncFirst };
 })();
