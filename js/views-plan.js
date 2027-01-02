@@ -63,7 +63,7 @@ const ViewsPlan = (() => {
       races.push({ ...fromPlan(plan, match), plan, ...extra });
     };
     addPlan(st.plan, { active: true });
-    MoveState.PLAN_SCHEDULE.forEach(p => addPlan(st.pastPlans[p.path], { path: p.path }));
+    MoveState.getPlanList().forEach(p => addPlan(st.pastPlans[p.path] || st.laterPlans[p.path], { path: p.path }));
     saved.forEach(e => {
       if (races.some(r => r.id === e.id || (r.plan && r.raceDate === e.raceDate))) return;
       const garmin = MoveState.garminFor('race', e.id, e.name);
@@ -79,7 +79,7 @@ const ViewsPlan = (() => {
 
   // Races with a training plan keep their date and cannot be deleted
   const hasTrainingPlan = (race) =>
-    Boolean(race.plan) || MoveState.PLAN_SCHEDULE.some(p => p.raceDate === race.raceDate);
+    Boolean(race.plan) || MoveState.getPlanList().some(p => p.raceDate === race.raceDate);
 
   const raceRun = (plan) => {
     const workouts = plan?.workouts || [];
@@ -298,6 +298,7 @@ const ViewsPlan = (() => {
       <div class="btn-stack">
         ${showFinish ? '<button id="save-finish-btn" class="btn btn-sage" type="button">Save Finish Time</button>' : ''}
         <button id="edit-ev-btn" class="btn btn-secondary" type="button">Edit</button>
+        ${ViewsCalendar.isWide() && ViewsUpload.canRemove(race.plan) ? '<button id="remove-plan-btn" class="btn btn-secondary" type="button">Remove plan</button>' : ''}
         <button id="close-ev-btn" class="btn btn-ghost" type="button">Close</button>
       </div>
       ${past ? runsHtml(race.plan) : ''}
@@ -307,6 +308,7 @@ const ViewsPlan = (() => {
     document.getElementById('close-ev-btn').addEventListener('click', ViewsToday.closeSheet);
     document.querySelectorAll('.past-unlink-btn').forEach(btn => btn.addEventListener('click', () => ViewsGarmin.unlink(btn.dataset.gid)));
     document.getElementById('edit-ev-btn').addEventListener('click', () => openEditor(race));
+    document.getElementById('remove-plan-btn')?.addEventListener('click', () => ViewsUpload.removePlan(race.raceDate));
     document.getElementById('save-finish-btn')?.addEventListener('click', () => {
       const raw = document.getElementById('ev-finish').value.trim();
       const run = raceRun(race.plan);
@@ -360,9 +362,12 @@ const ViewsPlan = (() => {
     return `
       <div class="plan-header-row">
         <h1>Plans &amp; Races</h1>
-        <button id="add-plan-event-btn" type="button" class="btn btn-primary btn-compact-add">
-          + Add
-        </button>
+        <div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;">
+          ${ViewsCalendar.isWide() ? `
+            <button id="template-btn" type="button" class="btn btn-secondary btn-compact-add">Download template</button>
+            <button id="upload-plan-btn" type="button" class="btn btn-secondary btn-compact-add">Upload plan</button>` : ''}
+          <button id="add-plan-event-btn" type="button" class="btn btn-primary btn-compact-add">+ Add</button>
+        </div>
       </div>
       <div class="race-list">${upcoming.map(renderCard).join('')}</div>
       ${past.length ? `<p class="eyebrow" style="margin:8px 0 0;">Past</p><div class="race-list">${past.map(renderCard).join('')}</div>` : ''}
@@ -370,6 +375,8 @@ const ViewsPlan = (() => {
   }
 
   function bindEvents() {
+    document.getElementById('template-btn')?.addEventListener('click', ViewsUpload.downloadTemplate);
+    document.getElementById('upload-plan-btn')?.addEventListener('click', ViewsUpload.chooseFile);
     document.getElementById('add-plan-event-btn')?.addEventListener('click', () => openEditor(null));
     document.querySelectorAll('.race-card').forEach(btn => btn.addEventListener('click', () => {
       const race = getRaces().find(r => String(r.id || r.name) === btn.dataset.eid);

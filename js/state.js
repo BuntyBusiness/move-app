@@ -2,7 +2,9 @@ const MoveState = (() => {
   const CACHE_KEY = 'move_cache_v1';
   const PLAN_PATH = 'plans/palm-drive-hm-2026.json';
   // Plans in date order. Each takes over the day after the one before has been raced.
-  const PLAN_SCHEDULE = [
+  // The list lives in move-data once a plan has been uploaded; until then it is this one.
+  const PLAN_LIST_PATH = 'plans/index.json';
+  const FIRST_PLANS = [
     { path: PLAN_PATH, raceDate: '2026-12-30' },
     { path: 'plans/malta-hm-2027.json', raceDate: '2027-02-28' }
   ];
@@ -72,6 +74,18 @@ const MoveState = (() => {
     Object.entries(p.activities).forEach(([id, a]) => {
       if (!a.changes) p.activities[id] = { item: a, changes: a, updatedAt: a.updatedAt };
     });
+  }
+
+  const getPlanList = () => [...(state.planList || FIRST_PLANS)].sort((a, b) => a.raceDate.localeCompare(b.raceDate));
+
+  function forgetPlan(path) {
+    delete state.pastPlans[path];
+    delete state.laterPlans[path];
+    if (state.planPath === path) {
+      state.plan = null;
+      state.planPath = null;
+    }
+    saveCache();
   }
 
   // Counts saves, so that a sync which overlaps one is run again
@@ -773,7 +787,14 @@ const MoveState = (() => {
     await pushPending();
 
     const today = getTodayStr();
-    const due = PLAN_SCHEDULE.find(p => p.raceDate >= today) || PLAN_SCHEDULE[PLAN_SCHEDULE.length - 1];
+    try {
+      const listRes = await GitHubSync.readJson(PLAN_LIST_PATH);
+      if (listRes.data?.plans?.length) state.planList = listRes.data.plans;
+    } catch {
+      // Keep the cached list if offline
+    }
+    const plans = getPlanList();
+    const due = plans.find(p => p.raceDate >= today) || plans[plans.length - 1];
     const [planRes, garminRes] = await Promise.all([
       GitHubSync.readJson(due.path),
       GitHubSync.readJson(GARMIN_PATH)
@@ -819,7 +840,7 @@ const MoveState = (() => {
     }
 
     // Plans already raced stay readable on the Plan tab
-    await Promise.all(PLAN_SCHEDULE.filter(p => p.raceDate < today && p.path !== due.path).map(async (p) => {
+    await Promise.all(plans.filter(p => p.raceDate < today && p.path !== due.path).map(async (p) => {
       try {
         const res = await GitHubSync.readJson(p.path);
         if (res.data) state.pastPlans[p.path] = applyPlanChange(res.data, state.pending.plans[p.path]);
@@ -830,7 +851,7 @@ const MoveState = (() => {
 
     // Plans still to come show ahead on the Week tab
     const later = {};
-    await Promise.all(PLAN_SCHEDULE.filter(p => p.raceDate > due.raceDate).map(async (p) => {
+    await Promise.all(plans.filter(p => p.raceDate > due.raceDate).map(async (p) => {
       let plan = state.laterPlans[p.path];
       try {
         const res = await GitHubSync.readJson(p.path);
@@ -904,7 +925,9 @@ const MoveState = (() => {
   }
 
   return {
-    PLAN_SCHEDULE,
+    PLAN_LIST_PATH,
+    getPlanList,
+    forgetPlan,
     savePlanFields,
     saveWorkout,
     addWorkout,
