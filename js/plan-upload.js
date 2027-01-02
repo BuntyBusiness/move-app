@@ -3,15 +3,15 @@ const ViewsUpload = (() => {
   const esc = (v) => MoveState.escapeHtml(v);
 
   const TEMPLATE = [
-    'Race name;',
-    'Race date (dd.mm.yyyy);',
-    'Place;',
-    'Distance (km);',
-    'Goal time (h:mm:ss);',
-    'Easy pace (min per km, e.g. 6:00);',
-    'Steady pace (min per km, e.g. 5:30);',
-    '',
-    'Date (dd.mm.yyyy);Type (Easy, Steady, Long or your own);Duration (h:mm:ss or minutes);Distance (km);Description'
+    'Race name,',
+    'Race date (dd.mm.yyyy),',
+    'Place,',
+    'Distance (km),',
+    'Goal time (h:mm:ss),',
+    'Easy pace (min per km),',
+    'Steady pace (min per km),',
+    ',',
+    'Date (dd.mm.yyyy),Type (Easy / Steady / Long / your own),Duration (h:mm:ss or minutes),Distance (km),Description'
   ].join('\r\n') + '\r\n';
 
   // Excel on a Mac saves either UTF-8 or the older Mac encoding
@@ -23,10 +23,11 @@ const ViewsUpload = (() => {
     }
   }
 
-  // Rows of cells. The separator is the one that follows "Date" in the column titles.
+  // Rows of cells. The separator is the one that follows "Race name". An older
+  // template left a ";" stuck to that label in Excel, which is stepped over.
   function parseCsv(text) {
     const clean = text.replace(/^\uFEFF/, '');
-    const sep = clean.match(/^"?Date(?: \([^)\r\n]*\))?"?([;,\t])"?Type/im)?.[1] || ';';
+    const sep = clean.match(/^"?Race name;?"?([;,\t])/im)?.[1] || ',';
     const rows = [];
     let row = [];
     let cell = '';
@@ -88,9 +89,13 @@ const ViewsUpload = (() => {
   function parsePlan(text) {
     const rows = parseCsv(text);
     const problems = [];
-    const head = rows.findIndex(r => /^date\b/i.test(r[0] || '') && /^type\b/i.test(r[1] || ''));
+    const head = rows.findIndex(r => /^date\b/i.test(r[0] || '') && /\btype\b/i.test(r.join(' ')));
     if (head < 0) return { problems: ['This is not the Move template: the line with Date and Type is missing.'], runs: [] };
-    const value = (label) => rows.slice(0, head).find(r => (r[0] || '').toLowerCase().startsWith(label))?.[1] || '';
+    // A hint left over from the older template is not a value
+    const value = (label) => {
+      const cell = rows.slice(0, head).find(r => (r[0] || '').toLowerCase().startsWith(label))?.[1] || '';
+      return /^e\.g\./i.test(cell) ? '' : cell;
+    };
 
     const plan = {
       name: value('race name'),
@@ -115,6 +120,8 @@ const ViewsUpload = (() => {
     rows.slice(head + 1).forEach((cells, i) => {
       const [date = '', type = '', duration = '', km = '', ...rest] = cells;
       if (!cells.some(Boolean)) return;
+      // A rest day has nothing to plan
+      if (/^rest( day)?$/i.test(type) && !duration && !km) return;
       const line = `Line ${head + i + 2}`;
       const run = { date: parseDate(date), type: type.toUpperCase(), details: rest.filter(Boolean).join(' ') };
       const add = (text) => problems.push(`${line}: ${text}`);
