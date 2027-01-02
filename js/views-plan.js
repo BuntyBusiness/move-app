@@ -91,6 +91,24 @@ const ViewsPlan = (() => {
 
   const raceId = (race) => String(race.id || race.name);
 
+  const sharesDate = (race) => getRaces().some(r => r.raceDate === race.raceDate && raceId(r) !== raceId(race));
+
+  // Races from a week ahead to race day get a button on Today
+  function infoButtons() {
+    return getRaces().filter(r => {
+      const days = daysUntil(r.raceDate);
+      return days !== null && days >= 0 && days <= 7;
+    }).sort((a, b) => a.raceDate.localeCompare(b.raceDate)).map(r =>
+      `<button type="button" class="btn btn-secondary race-info-btn" data-rid="${esc(raceId(r))}">Race info · ${esc(r.name)}</button>`).join('');
+  }
+
+  function bindInfoButtons() {
+    document.querySelectorAll('.race-info-btn').forEach(btn => btn.addEventListener('click', () => {
+      const race = getRaces().find(r => raceId(r) === btn.dataset.rid);
+      if (race) openDetails(race);
+    }));
+  }
+
   // A finish time typed before statuses existed also means done
   const raceStatus = (race) => race.garmin ? 'done' : race.saved?.status || (race.finishTime ? 'done' : 'planned');
 
@@ -211,7 +229,9 @@ const ViewsPlan = (() => {
       ${field('ev-loc', 'Location', item.location, 'type="text" placeholder="City, Country"')}
       ${field('ev-dist', 'Distance', race ? item.distance : '21.1 km', 'type="text" placeholder="21.1 km or 42.2 km"')}
       ${field('ev-goal', 'Goal Time / Target', item.goalTime, 'type="text" placeholder="e.g. Sub 2:05:00"')}
-      ${field('ev-notes', 'Notes', item.notes, 'type="text" placeholder="Course notes, start time, focus..."')}
+      ${field('ev-notes', 'Notes', item.notes, 'type="text" placeholder="Course notes, focus..."')}
+      ${ViewsRaceInfo.formHtml(item.raceDate)}
+      <p id="ev-error" class="muted hidden" role="alert">Add a race date to save the race-day details.</p>
       <div class="btn-stack">
         <button id="save-ev-btn" class="btn btn-primary" type="button">Save Race</button>
         ${race?.garmin ? '<button id="unlink-btn" class="btn btn-secondary" type="button">Unlink Garmin</button>' : ''}
@@ -224,7 +244,11 @@ const ViewsPlan = (() => {
     document.getElementById('unlink-btn')?.addEventListener('click', () => ViewsGarmin.unlink(race.garmin.id));
     document.getElementById('delete-ev-btn')?.addEventListener('click', () => {
       if (!window.confirm('Delete this race?')) return;
-      refreshAfter(MoveState.deleteRace(getSavedEvents(), race.saved));
+      const info = sharesDate(race) ? null : race.raceDate;
+      refreshAfter(Promise.all([
+        MoveState.deleteRace(getSavedEvents(), race.saved),
+        info ? ViewsRaceInfo.save(info, '', {}, false) : null
+      ]));
     });
     document.getElementById('save-ev-btn').addEventListener('click', () => {
       const value = (id) => document.getElementById(id).value.trim();
@@ -241,12 +265,23 @@ const ViewsPlan = (() => {
       // Only the details that were altered are saved
       const changed = !race ? fields : Object.fromEntries(Object.entries(fields)
         .filter(([k, v]) => v !== String(item[k] ?? '').trim()));
-      if (race && !Object.keys(changed).length) return ViewsToday.closeSheet();
+      const oldDate = item.raceDate || '';
+      const newDate = locked ? oldDate : fields.raceDate;
+      const info = ViewsRaceInfo.readChanges(oldDate);
+      if (!newDate && Object.values(info).some(Boolean)) {
+        document.getElementById('ev-error').classList.remove('hidden');
+        return;
+      }
+      const raceChanged = !race || Object.keys(changed).length > 0;
+      if (!raceChanged && !Object.keys(info).length) return ViewsToday.closeSheet();
 
-      let saving;
-      if (race?.active || race?.path) saving = MoveState.savePlanFields(race.path || null, changed);
-      else saving = saveEvent(race || {}, changed);
-      refreshAfter(saving);
+      const saving = [ViewsRaceInfo.save(oldDate, newDate, info, Boolean(race) && sharesDate(race))];
+      if (raceChanged) {
+        saving.push(race?.active || race?.path
+          ? MoveState.savePlanFields(race.path || null, changed)
+          : saveEvent(race || {}, changed));
+      }
+      refreshAfter(Promise.all(saving));
     });
   }
 
@@ -287,6 +322,7 @@ const ViewsPlan = (() => {
     ViewsToday.openSheet(`
       <p class="eyebrow">${esc(race.raceDate || 'Date to be decided')}</p>
       <h2>${esc(race.name)}</h2>
+      ${ViewsRaceInfo.html(race.raceDate)}
       ${facts.map(([label, v]) => `<p class="eyebrow" style="margin:10px 0 2px;">${label}</p><p class="muted" style="margin:0;">${esc(v)}</p>`).join('')}
       ${showFinish ? `
         <div class="field-group" style="margin-top:14px;">
@@ -305,6 +341,7 @@ const ViewsPlan = (() => {
     `);
     document.getElementById('bottom-sheet').scrollTop = 0;
 
+    ViewsRaceInfo.bindTicks(race.raceDate);
     document.getElementById('close-ev-btn').addEventListener('click', ViewsToday.closeSheet);
     document.querySelectorAll('.past-unlink-btn').forEach(btn => btn.addEventListener('click', () => ViewsGarmin.unlink(btn.dataset.gid)));
     document.getElementById('edit-ev-btn').addEventListener('click', () => openEditor(race));
@@ -418,6 +455,8 @@ const ViewsPlan = (() => {
     raceStatus,
     doneKm,
     renderRaceCard,
-    bindRaceEvents
+    bindRaceEvents,
+    infoButtons,
+    bindInfoButtons
   };
 })();

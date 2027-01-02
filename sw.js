@@ -1,4 +1,4 @@
-const CACHE_NAME = 'move-app-shell-v16';
+const CACHE_NAME = 'move-app-shell-v17';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const SHELL_ASSETS = [
   './js/views-today.js',
   './js/views-week.js',
   './js/views-plan.js',
+  './js/race-info.js',
   './js/views-calendar.js',
   './js/plan-upload.js',
   './js/views-hikes.js',

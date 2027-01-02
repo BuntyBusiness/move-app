@@ -12,6 +12,8 @@ const MoveState = (() => {
   const STRENGTH_PATH = 'plans/strength.json';
   const GARMIN_PATH = 'garmin/activities.json';
   const HIKES_PATH = 'plans/hikes.json';
+  // Race-day details, one entry per race date
+  const RACE_INFO_PATH = 'plans/race-info.json';
   // Activities added by hand (not part of a training plan)
   const ACTIVITIES_PATH = 'activities/added.json';
 
@@ -50,6 +52,8 @@ const MoveState = (() => {
 
   if (!Array.isArray(state.hikes)) state.hikes = [];
   if (!state.pending.hikes) state.pending.hikes = {};
+  if (!state.raceInfo) state.raceInfo = {};
+  if (!state.pending.raceInfo) state.pending.raceInfo = {};
 
   // The Week tab opens on the current week each time the app starts, Plan on its list
   state.selectedWeek = null;
@@ -104,7 +108,7 @@ const MoveState = (() => {
 
   function hasPending() {
     const p = state.pending;
-    return [p.logs, p.activities, p.plans, p.races, p.garmin, p.hikes].some(queue => Object.keys(queue).length);
+    return [p.logs, p.activities, p.plans, p.races, p.garmin, p.hikes, p.raceInfo].some(queue => Object.keys(queue).length);
   }
 
   function getTodayStr() {
@@ -316,6 +320,53 @@ const MoveState = (() => {
     if (!online) return;
     hikeUpload = hikeUpload.then(() => pushHike(id));
     await hikeUpload;
+  }
+
+  // A race-info change: { changes } or { deleted }; replace drops what was there before
+  function applyRaceInfoChange(all, date, change) {
+    const next = { ...all };
+    if (change.deleted) delete next[date];
+    else next[date] = { ...(change.replace ? {} : next[date]), ...change.changes };
+    return next;
+  }
+
+  const applyPendingRaceInfo = (all) => Object.entries(state.pending.raceInfo)
+    .reduce((acc, [date, change]) => applyRaceInfoChange(acc, date, change), all || {});
+
+  async function pushRaceInfo(date) {
+    const change = state.pending.raceInfo[date];
+    if (!change) return;
+    try {
+      const updated = await GitHubSync.patchWithRetry(
+        RACE_INFO_PATH,
+        (fresh) => ({ ...(fresh || {}), races: applyRaceInfoChange(fresh?.races, date, change) }),
+        'Save race info'
+      );
+      if (state.pending.raceInfo[date] === change) delete state.pending.raceInfo[date];
+      state.raceInfo = applyPendingRaceInfo(updated.races);
+      state.lastSyncedAt = new Date().toISOString();
+    } catch (err) {
+      console.warn('Race info not synced:', err.message);
+    }
+    saveCache();
+  }
+
+  // Uploads take turns: a change of race date saves two entries in the same file
+  let raceInfoUpload = Promise.resolve();
+
+  async function saveRaceInfo(date, change) {
+    saveCount++;
+    state.raceInfo = applyRaceInfoChange(state.raceInfo, date, change);
+    const online = Boolean(GitHubSync.getCreds()?.token);
+    if (online) {
+      const queued = state.pending.raceInfo[date];
+      state.pending.raceInfo[date] = change.deleted || !queued ? change
+        : { replace: Boolean(queued.deleted || queued.replace), changes: { ...queued.changes, ...change.changes } };
+    }
+    saveCache();
+    if (!online) return;
+    raceInfoUpload = raceInfoUpload.then(() => pushRaceInfo(date));
+    await raceInfoUpload;
   }
 
   // A plan change: { fields: {...}, workouts: { id: {changed details} } }; null removes a detail
@@ -818,6 +869,9 @@ const MoveState = (() => {
 
   async function pushPending() {
     await pushGarmin();
+    for (const date of Object.keys(state.pending.raceInfo)) {
+      await pushRaceInfo(date);
+    }
     for (const id of Object.keys(state.pending.hikes)) {
       await pushHike(id);
     }
@@ -908,6 +962,13 @@ const MoveState = (() => {
       if (strengthRes.data?.sessions) state.strength = strengthRes.data;
     } catch {
       // Keep the cached strength plan if offline
+    }
+
+    try {
+      const infoRes = await GitHubSync.readJson(RACE_INFO_PATH);
+      if (infoRes.data?.races) state.raceInfo = applyPendingRaceInfo(infoRes.data.races);
+    } catch {
+      // Keep cached race info if offline
     }
 
     try {
@@ -1040,6 +1101,7 @@ const MoveState = (() => {
     syncFromGitHub,
     saveWorkoutLog,
     saveHike,
+    saveRaceInfo,
     getLog,
     getActivities,
     getStrengthSessions,

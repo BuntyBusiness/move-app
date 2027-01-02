@@ -471,7 +471,7 @@ const ViewsToday = (() => {
       ? todayWorkouts.map(renderTodayActivityCard).join('')
       : addedHtml ? '' : '<div class="card" style="padding:14px;"><span class="eyebrow" style="margin:0 0 4px;">Today · ' + todayStr + '</span><p class="eyebrow" style="margin:0;">Rest Day</p></div>';
 
-    return countdownStrip(plan) + actionRow + heroHtml + addedHtml;
+    return countdownStrip(plan) + ViewsPlan.infoButtons() + actionRow + heroHtml + addedHtml;
   }
 
   function bindEvents() {
@@ -486,6 +486,7 @@ const ViewsToday = (() => {
     document.getElementById('garmin-btn')?.addEventListener('click', ViewsGarmin.chooseFile);
     bindActivityEvents();
     ViewsPlan.bindRaceEvents();
+    ViewsPlan.bindInfoButtons();
     ViewsStrength.bindEvents();
     ViewsHikes.bindDayEvents();
 
